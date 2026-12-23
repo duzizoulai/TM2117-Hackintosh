@@ -30,7 +30,7 @@
 
 | 项目 | 缺陷 / 说明 |
 |---|---|
-| **睡眠耗电** | **P0 未解决**：唤醒风暴已消除、功能唤醒正常，但深睡未进。轮 2 基线单次 98.1min 零 DarkWake/零 LID0 仍 **14.5%/h**；**轮 3 禁蓝牙三 kext（IntelBluetoothFirmware + BlueToolFixup + BTLEAdvFixup）整夜 8.56h 降至 9.46%/h（−35%，约 −5%/h）**，仍远高于 <4%/h 判据。已排除 AweSun / `-tgldmic` / WEX 0.9.0-s0ix 三变量；蓝牙链（Intel BT USB 活动 + BTLEAdvFixup 持续广播）是首个显著阻塞项。12-25 Windows 同机对照实测现代待机 0.76 W / 1.05%/h（HW DRIPS 90.5%），说明平台具备 S0ix 能力、问题在 macOS 侧（缺 PEP `INT33A1`，S0ix 不可达）；日常插电可睡、拔电不用就关机，不要恢复 `cstates` / 最小 kext 集合 / `hibernatemode 25` 等实验配置。见 [排障 #14](troubleshooting.md#14-睡眠耗电异常p0) |
+| **睡眠耗电** | **P0 未解决**：唤醒风暴已消除、功能唤醒正常，但深睡未进。轮 2 基线单次 98.1min 零 DarkWake/零 LID0 仍 **14.5%/h**；**轮 3 禁蓝牙三 kext（IntelBluetoothFirmware + BlueToolFixup + BTLEAdvFixup）整夜 8.56h 降至 9.46%/h（−35%，约 −5%/h）**，仍远高于 <4%/h 判据。已排除 AweSun / `-tgldmic` / WEX 0.9.0-s0ix 三变量；蓝牙链（Intel BT USB 活动 + BTLEAdvFixup 持续广播）是首个显著阻塞项。12-25 Windows 同机对照实测现代待机 0.76 W / 1.05%/h（HW DRIPS 90.5%），说明平台具备 S0ix 能力、问题在 macOS 侧（缺 PEP `INT33A1`，S0ix 不可达）；日常插电可睡、拔电不用就关机，不要恢复 `cstates` / 最小 kext 集合 / `hibernatemode 25` 等实验配置。见 [睡眠专题](sleep.md) 与 [排障 #14](troubleshooting.md#14-睡眠耗电异常p0) |
 | 外接显示（USB-C / HDMI） | DA310 / WD25 两台 MST 扩展坞接 3 个 C 口均无画面；WEX README 明确不支持 MST 输出（Windows 接同一坞 + DELL E2420H 可双屏，坞/线/口/屏正常）。需直连 USB-C→HDMI/DP（SST）适配器或 USB-C 显示器对照 |
 | 触控板 VoodooInput 竞态 | 带 dock 冷启动偶发 VoodooInput 只绑到触摸屏引擎（TPL1），触控板无反应；拔 dock 重启恢复（正常 `ioreg -lw0 \| grep -c '+-o VoodooInput '` = 2）。根因指向 VoodooI2C 2.9.1 `NativeEngine::start()` 时序竞态 |
 | Wi-Fi 6E | 6GHz 无（itlwm 无 6GHz；macOS 6E 仅 Apple Silicon），国内 6GHz 未开放，实际零损失 |

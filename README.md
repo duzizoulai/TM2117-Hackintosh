@@ -4,7 +4,7 @@
 
 > **English** — A working OpenCore 1.0.8 EFI and adaptation notes for macOS Tahoe 26 on the Xiaomi Book Pro 14 2022 (TM2117: i5-1240P, Iris Xe `8086:46A6`, Samsung SDC416A OLED, AX211, KIOXIA KBG50ZNV512G). SMBIOS identifiers are intentionally blanked — generate your own before booting. Not affiliated with Xiaomi or Apple.
 
-> 状态更新：**2026-12-25**（WhateverXe 0.9.0-s0ix + GPU 利用率上报，合并版核显驱动；12-25 全盘重装 macOS Tahoe 26.7.4 后按内置 ESP 引导全量验收通过；登录界面绿条已修复；VoodooHDA 静音修复；F6~F11 热键与 SSDT 注入；睡眠耗电仍有 14–17%/h，维持 P0）
+> 状态更新：**2026-12-25**（WhateverXe 0.9.0-s0ix + GPU 利用率上报，合并版核显驱动；12-25 全盘重装 macOS Tahoe 26.7.4 后按内置 ESP 引导全量验收通过；登录界面绿条已修复；VoodooHDA 静音修复；F6~F11 热键与 SSDT 注入；睡眠耗电仍有 14.5%/h，维持 P0）
 
 ## 支持状态
 
@@ -14,7 +14,7 @@
 | 内屏 SDC416A（2880×1800 OLED @90Hz） | ✅ | 见 [WhateverXe OLED 补丁](docs/whateverxe-oled.md) |
 | **登录界面默认壁纸** | ✅ 已修复 | HEVC 4:2:0 只读镜像（LoginWP + LaunchDaemon），素材用 `scripts/make-loginwp-assets.sh` 本地生成，说明见 [绿条根因与修复](docs/login-greenbar.md)；临时可用自动登录规避 |
 | 睡眠 / 唤醒 | ✅ 四种唤醒源全通 | S0ixStandby + DeepIdleInputWake + SSDT-DEEPIDLE/PEPFWD/LIDWAKE + Cpuid1Data；`-wex-*`/`-s0ix*` |
-| **睡眠耗电** | ⚠️ 未解决（P0） | 基线（轮 2）**≈14.5%/h**；轮 3 禁蓝牙三 kext 整夜 **9.46%/h**（−35%，仍远高于 <4%/h 判据）；见 [排障 #14](docs/troubleshooting.md#14-睡眠耗电异常p0) |
+| **睡眠耗电** | ⚠️ 未解决（P0） | 基线（轮 2）**≈14.5%/h**；轮 3 禁蓝牙三 kext 整夜 **9.46%/h**（−35%，仍远高于 <4%/h 判据）；见 [睡眠专题](docs/sleep.md) 与 [排障 #14](docs/troubleshooting.md#14-睡眠耗电异常p0) |
 | 触控板 GXT7863 | ✅ 手势正常 | GPIO 中断（SSDT-TM2117-TPD0-GPIO + 自编译 VoodooGPIO TigerLakeLP）+ VoodooI2C/VoodooI2CHID 补丁，见 [说明](docs/touchpad-i2c-polling.md)、[补丁总表](docs/patched-kexts.md) |
 | 触摸屏 GXTP7936 | ✅ 支持手势 | VoodooI2CHID 轮询模式（`force-polling`）；12-22 多轮热重启未再复现旧的锁死，观察中 |
 | 键盘 | ✅ | VoodooPS2Controller 2.3.7（Custom ADB Map 承载热键扫描码） |
@@ -57,7 +57,7 @@ scripts/                运维与调试脚本：LoginWP 绿条修复、登录壁
 tools/TGLDmic-HAL/      内置麦克风 Core Audio HAL 插件、pkg 安装器与脚本
 tools/Get-HardwareProfile.ps1  Windows 端硬件信息采集脚本（历史采集，单系统后无需运行）
 tools/dmg2raw.py        .dmg(UDIF) 转 raw 镜像脚本（LZFSE/zlib/bzip2）
-docs/                   硬件清单、状态、安装、全盘重装、排障、补丁总表、绿条修复、OLED 补丁、触控板、致谢
+docs/                   硬件清单、状态、安装、全盘重装、排障、睡眠专题、补丁总表、绿条修复、OLED 补丁、触控板、致谢
 ```
 
 ## 关键组件版本
@@ -97,7 +97,7 @@ docs/                   硬件清单、状态、安装、全盘重装、排障�
 
 ## 已知问题（摘要）
 
-- **睡眠耗电（P0）**：基线 ≈14.5%/h；轮 3 禁蓝牙三 kext 后整夜 9.46%/h（−35%，蓝牙链/持续 BLE 广播是显著阻塞项），仍远未达 <4%/h 判据。12-25 Windows 对照实测现代待机 1.05%/h，说明平台具备 S0ix 能力、问题在 macOS 电源管理侧；日常策略为插电可睡、拔电不用就关机。详见 [排障 #14](docs/troubleshooting.md#14-睡眠耗电异常p0)。
+- **睡眠耗电（P0）**：基线 ≈14.5%/h；轮 3 禁蓝牙三 kext 后整夜 9.46%/h（−35%，蓝牙链/持续 BLE 广播是显著阻塞项），仍远未达 <4%/h 判据。12-25 Windows 对照实测现代待机 1.05%/h，说明平台具备 S0ix 能力、问题在 macOS 电源管理侧；日常策略为插电可睡、拔电不用就关机。详见 [睡眠专题](docs/sleep.md) 与 [排障 #14](docs/troubleshooting.md#14-睡眠耗电异常p0)。
 - **冷启动登录界面绿条**：已定位为 HEVC 4:4:4 在本机 Metal/CoreImage 路径下采样错误，提供 LoginWP 4:2:0 镜像方案（[docs/login-greenbar.md](docs/login-greenbar.md)）。
 - **外接显示**：MST 扩展坞不受 WhateverXe 支持；待 SST 直连适配器/显示器对照。
 - **触控板 VoodooInput 竞态**：带 dock 冷启动偶发触控板失灵，拔 dock 重启恢复。
