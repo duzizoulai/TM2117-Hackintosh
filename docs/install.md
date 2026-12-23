@@ -2,13 +2,16 @@
 
 > 适用：Xiaomi Book Pro 14 2022（TM2117）/ i5-1240P / 16G / 三星 OLED 内屏
 > 目标系统：macOS Tahoe 26.7.4（25G424 / 25G429）· OpenCore 1.0.8 · SMBIOS `MacBookPro16,1`
+> 顺序：制作 U 盘 → 安装 → 首次进桌面（装 Graphics pkg、写内置 ESP、开 LoginWP）→ 验收
+> 更细的整盘重装逐步操作（含 Windows 侧写盘、每次重启选哪一项）见 [reinstall.md](reinstall.md)。
 
 ## 0. 准备
 
 - 一台 Mac（任意可运行最新系统的 Mac）用于制作安装 U 盘。
 - 一个 ≥ 32 GB U 盘（数据会被清空）。
-- **先备份原系统**（本机现为 macOS 单系统，重装会清空硬盘）。
+- **先备份原系统**（本机现为 macOS 单系统，整盘重装会清空硬盘）。
 - 重要：**保留一个能启动的备用 U 盘**，改 EFI 后若引导失败可用它回退。
+- 从上游下载 **WhateverXe Graphics 0.4.6** 的 pkg（[b00t0x/WhateverXe-Graphics Releases](https://github.com/b00t0x/WhateverXe-Graphics/releases)）。本仓库不分发该 pkg，但首次进桌面必须安装，否则核显只有 19 MB、无 Metal。
 
 ## 1. 获取 macOS 安装器（不提供镜像）
 
@@ -37,6 +40,7 @@ softwareupdate --fetch-full-installer --full-installer-version 26.7.4
 
 > 留空时 OpenCore 只能生成一个无法用于 iCloud / iMessage / App Store 购买的临时身份。
 > 首次填入三码后，建议在 OpenCore 菜单中选择 Reset NVRAM 一次。
+> 三码属于个人凭据，不要写进截图、日志或公开仓库。
 
 ## 3. 制作 U 盘并替换 EFI
 
@@ -53,6 +57,14 @@ cp -R /path/to/repo/EFI /Volumes/EFI/
 find /Volumes/EFI/EFI -name "._*" -delete   # 清理 AppleDouble 残留
 ```
 
+校验结构（不要套娃成 `EFI/EFI`）：
+
+```bash
+ls /Volumes/EFI/EFI/BOOT/BOOTx64.efi
+ls /Volumes/EFI/EFI/OC/Kexts | wc -l        # 25
+ls /Volumes/EFI/EFI/OC/ACPI/*.aml | wc -l   # 10
+```
+
 ## 4. BIOS 设置（开机按 F2）
 
 - 关闭 **Secure Boot**（本机 BIOS 里唯一需要改的项）
@@ -64,31 +76,93 @@ find /Volumes/EFI/EFI -name "._*" -delete   # 清理 AppleDouble 残留
 
 1. U 盘启动进入 OpenCore 菜单，选择 Install macOS Tahoe。
 2. 进入磁盘工具，把目标分区抹为 **APFS（GUID 分区图）**（本机为 macOS 单系统，整盘抹掉即可）。
-3. 安装过程会自动重启 2~3 次，**每次都从 U 盘 OpenCore 引导**，选择磁盘上的安装项继续。
+3. 安装过程会自动重启 2~3 次，**每次都从 U 盘 OpenCore 引导**，选择磁盘上的安装项继续：
 
-## 6. 安装后配置
+   | 重启时机 | 在 OpenCore 菜单里选 |
+   |---|---|
+   | 第 1 次自动重启后 | 内置盘上的 `macOS Installer` |
+   | 第 2 次自动重启后 | 仍选 `macOS Installer`（若没有则选 `Macintosh HD`） |
+   | 再次重启 | `Macintosh HD`（进入系统设置助理） |
 
-### 6.1 把 EFI 落到硬盘（否则拔 U 盘无法启动）
+4. 设置助理：简体中文 → 地区 → 不传输信息 → 暂不登录 Apple ID → 不启用 Siri/定位/分析 → 创建英文名账户 → 进入桌面（不要开 FileVault）。
+
+## 6. 首次进入桌面（按 6.1 → 6.6 顺序做）
+
+> 本节命令均在本机 macOS 上执行。提权可用 `sudo`，也可用 `osascript -e 'do shell script "..." with administrator privileges'` 弹系统授权框；**不要把管理员密码写进脚本、日志或文档**。
+
+### 6.1 先静置观察（P0）
+
+全新系统进桌面后先静置 15 分钟不要操作，确认没有「进系统 30–60 秒自动重启」或 panic 屏。安装版 config 带 `-v keepsyms=1 debug=0x100` 时 panic 会停在屏幕，可拍照留证（末屏 + `Kernel Extensions in backtrace` 段）。
+
+### 6.2 补装 WhateverXe Graphics 0.4.6（必做，核显加速）
+
+`WhateverXe.kext` 只是内核侧插件，核显要拿到 Metal 加速还需要系统侧安装配套的 **WhateverXe Graphics 0.4.6**（`/Library/Extensions` 下的 `AppleIntelTGLCompat` + `AppleIntelTGLGraphics / Framebuffer` 与 AuxKC）。整盘抹掉重装后这些系统扩展为空，症状是「关于本机」显卡显存只显示 **19 MB**、无 Metal、桌面全程卡顿。
 
 ```bash
-diskutil mount disk0s1          # 挂载硬盘 ESP（编号按实际）
-rm -rf /Volumes/EFI/EFI
-cp -R /path/to/repo/EFI /Volumes/EFI/
-find /Volumes/EFI/EFI -name "._*" -delete
-```
-
-### 6.2 安装 WhateverXe Graphics 0.4.6（必做，核显加速依赖）
-
-`WhateverXe.kext` 只是内核侧插件，核显要拿到 Metal 加速还需要系统侧安装配套的 **WhateverXe Graphics 0.4.6**（约 95 MB，本仓库不分发）：
-
-```bash
-# 从上游下载：https://github.com/b00t0x/WhateverXe-Graphics/releases （v0.4.6）
+# 从上游下载后安装（约 95 MB，本仓库不分发）
 sudo installer -pkg WhateverXe-Graphics-0.4.6.pkg -target /
+sudo reboot
 ```
 
-版本必须与 `WhateverXe` 配对（0.8.7 / 0.9.0 / 0.9.0-s0ix ↔ Graphics 0.4.6）。安装后重启，用 `system_profiler SPDisplaysDataType` 确认「芯片组型号」为 Intel Iris Xe、显存为动态 1536 MB。
+版本必须与 `WhateverXe` 配对（0.8.7 / 0.9.0 / 0.9.0-s0ix ↔ Graphics 0.4.6）。重启后核显应恢复 **1536 MB 动态显存 + Metal 2**：
 
-### 6.3 安装内置麦克风 HAL 插件（必做，否则没有内置麦）
+```bash
+system_profiler SPDisplaysDataType | grep -E "Chipset|Chipset Model|Metal|VRAM|Resolution"
+kmutil showloaded --list-only | grep -i -E "WhateverXe|AppleIntelTGL"
+```
+
+### 6.3 把 EFI 写入内置硬盘 ESP（必做，否则拔 U 盘无法启动）
+
+同一份 EFI 只是换存放位置。内置盘 EFI 分区一般是 `disk0s1`（FAT32，约 200 MB），先用 `diskutil list` 核对设备号。
+
+```bash
+diskutil list                                   # 确认内置盘 EFI 分区标识
+sudo dd if=/dev/disk0s1 of=~/efi-backups/esp-before.img bs=1m   # 可选：整分区镜像备份
+diskutil mount disk0s1                          # 挂载点 /Volumes/EFI
+sudo rm -rf /Volumes/EFI/EFI
+sudo cp -R /Volumes/<U盘EFI挂载点>/EFI /Volumes/EFI/
+find /Volumes/EFI/EFI -name "._*" -delete       # 清 SMB/外置盘拷贝产生的 AppleDouble
+
+# 校验
+ls /Volumes/EFI/EFI/BOOT/BOOTx64.efi /Volumes/EFI/EFI/OC/config.plist
+ls /Volumes/EFI/EFI/OC/Kexts | wc -l            # 25
+ls /Volumes/EFI/EFI/OC/ACPI/*.aml | wc -l      # 10
+xattr -d com.apple.quarantine /Volumes/EFI/EFI/OC/config.plist 2>/dev/null
+ocvalidate /Volumes/EFI/EFI/OC/config.plist     # 0 issue（与 OpenCore 同版本）
+diskutil unmount /Volumes/EFI
+```
+
+> 两个 ESP 的挂载点都会叫 `/Volumes/EFI`，不能同时挂载：先把 U 盘那份拷到桌面暂存，卸载后再挂内置 ESP；拷完立即清 `._*`，覆盖 `config.plist` 之后会再生成一个，需再清一次。
+> U 盘里的 EFI **保持原样不要改**，留作急救/重装盘。
+
+改完关机、拔 U 盘、开机按 F12 选内置硬盘的 UEFI 项，能进 OpenCore 并启动 `Macintosh HD` 即生效。
+
+### 6.4 修复登录界面绿条（可选，推荐）
+
+绿条根因是系统默认壁纸 HEVC 4:4:4 在本机 Metal/CoreImage 下的色度采样错误。本仓库已备好同画面的 4:2:0 素材，**可直接用，不必再跑 `sips` 重建**：
+
+| 文件 | 说明 |
+|---|---|
+| `assets/loginwp/DefaultAerial.heic` | 4:2:0 HEIC（786,341 B，`hvcC chroma_format=1`） |
+| `assets/loginwp/DefaultAerial.jpg` | 同画面 JPEG（1,325,361 B），用于部分界面的 JPG 回落 |
+
+```bash
+# 1) 建 APFS 卷并放入素材（卷名 LoginWP，建议 quota 256MB）
+diskutil apfs addVolume disk0 APFS LoginWP -quota 256m
+diskutil mount LoginWP
+cp assets/loginwp/DefaultAerial.heic assets/loginwp/DefaultAerial.jpg /Volumes/LoginWP/
+# 2) 部署 fstab + LaunchDaemon 并只读挂载到系统壁纸目录
+sudo bash scripts/install-loginwp.sh
+```
+
+- `/etc/fstab` 写 `UUID=<LoginWP卷UUID> none apfs ro,noauto 0 0`，阻止卷自动挂到 `/Volumes`；卷变只读后要写文件需 `mount_apfs -o rw`。
+- 守护 `/Library/LaunchDaemons/com.tm2117.loginwp.plist` + `/usr/local/bin/loginwp-mount.sh`（新系统需先 `mkdir -p /usr/local/bin`），开机把卷只读挂载覆盖 `/System/Library/Wallpapers/.default`，日志 `/var/log/loginwp.log`。
+- 验收：`grep mounted /var/log/loginwp.log` 出现 `mounted ... -> /System/Library/Wallpapers/.default`，且登录界面肉眼确认无竖/横绿条、无偏蓝。
+- 若想自行从系统原图重建素材：`sips` 把 `/System/Library/Wallpapers/.default/DefaultAerial.heic` 先转 PNG 再转 HEIC 与 JPG，并核对 HEIC 为 786,341 B、`hvcC` 为 `profile=1 / chroma_format=1`。
+
+临时替代：系统设置 → 用户与群组 → 自动登录，冷启动直接进桌面跳过该界面（不解决其他 4:4:4 HEIC 在 CoreImage/Metal 下的显示问题）。完整根因见 [login-greenbar.md](login-greenbar.md)。
+
+### 6.5 安装内置麦克风 HAL 插件（必做，否则没有内置麦）
 
 内核驱动 `TGLDmic.kext` 已随 EFI 注入，但 Core Audio 插件必须单独安装：
 
@@ -100,13 +174,7 @@ sudo killall coreaudiod
 然后在 系统设置 → 声音 → 输入 选择 **Internal Microphone (TGLDmic)**。
 详见 [internal-mic.md](internal-mic.md)。
 
-### 6.4 修复首次登录界面绿条（可选，推荐）
-
-绿条根因是系统默认壁纸 HEVC 4:4:4 在本机 Metal/CoreImage 下的色度采样错误。完整方案见 [login-greenbar.md](login-greenbar.md)：建一个 APFS 卷 `LoginWP` 放同画面 4:2:0 HEIC/JPEG，用 `/etc/fstab` + LaunchDaemon 开机只读挂载到 `/System/Library/Wallpapers/.default`；仓库 `scripts/install-loginwp.sh` / `fix-loginwp.sh` / `uninstall-loginwp.sh` 提供安装/修复/回滚。
-
-临时替代：系统设置 → 用户与群组 → 自动登录，冷启动直接进桌面跳过该界面（不解决其他 4:4:4 HEIC 在 CoreImage/Metal 下的显示问题）。
-
-### 6.5 启用 F6~F11 / 小爱键热键（可选）
+### 6.6 启用 F6~F11 / 小爱键热键（可选）
 
 ```bash
 bash scripts/install-hotkeys.sh
@@ -125,19 +193,37 @@ bash scripts/install-hotkeys.sh
 
 按脚本末尾提示到「系统设置 → 隐私与安全性」为二进制授予**输入监控 + 辅助功能**（截图还需**屏幕录制**），重编译后需删除旧条目重新添加。仅修改 `keymap.json` 时无需重新授权，`launchctl kickstart -k gui/$(id -u)/com.tm2117.hotkeys` 即可生效。卸载：`bash scripts/uninstall-hotkeys.sh`。
 
-### 6.6 睡眠设置
+### 6.7 睡眠设置
 
-本机睡眠已打通，默认配置即可（显示器 10 分钟、系统 15 分钟）。
+本机睡眠唤醒功能已打通，默认配置即可（显示器 10 分钟、系统 15 分钟）。
 若睡眠异常，优先检查 ACPI 是否齐全：`SSDT-DEEPIDLE`、`SSDT-PEPFWD`、`SSDT-LIDWAKE`、`SSDT-PLUG-ALT`、`SSDT-TM2117-TPD0-GPIO`，以及 boot-args 中的 `-s0ix*` 系列参数。
 
-## 7. 安装后自检
+> 睡眠**功能**正常不等于省电：macOS 侧 S0ix 不可达，待机 14–17%/h 仍未解决（P0）。日常插电可睡眠，拔电不用就关机；不要引入 `cstates`、最小 kext 集合、`hibernatemode 25` 等实验配置，见 [排障 #14](troubleshooting.md#14-睡眠耗电异常p0)。
+
+## 7. 验收清单
+
+| 项 | 期望值 |
+|---|---|
+| 核显加速 | 「关于本机」Intel Iris Xe Graphics **1536 MB**（不是 19 MB）、Metal 2 |
+| 内置 ESP | `EFI/BOOT/BOOTx64.efi` 存在，25 kext / 10 SSDT，`ocvalidate` 0 issue，拔 U 盘可启动 |
+| CPU | 12 核（CpuTopologyRebuild 2.0.2，`hw.physicalcpu_max=12`） |
+| 触控板 / 触摸屏 | 触控板 TPD0 走 GPIO 中断（`gpioIRQ=8 / gpioPin=8`）；触摸屏 TPL1 轮询，均支持手势 |
+| Wi-Fi | 802.11ax（ForbiddenItlwm + `itlwm_he=1`），5GHz 可用、无 6GHz |
+| 音频 | 扬声器有声、耳机插拔有输出；内置麦出现 `Internal Microphone (TGLDmic)`（装完 6.5） |
+| GPU 利用率 | `ioreg -lw0 -r -c IntelAccelerator` 能读到 `Device Utilization %` |
+| 登录界面 | 冷启动无绿条（部署 6.4 后） |
+| 睡眠 | 合盖/开盖、电源键、键盘、触控板可唤醒 |
+| 稳定性 | 静置无自动重启、无 panic |
+
+## 8. 安装后自检命令
 
 ```bash
 # 内置麦驱动状态：应看到 BootResult = "OK FW_READY"、TGLDmicPhase = 4
 ioreg -r -c TGLDmic -d 1 -w0 | grep -E 'BootResult|TGLDmicPhase'
 
-# 核显
+# 核显与 GPU 利用率
 system_profiler SPDisplaysDataType | head -20
+ioreg -lw0 -r -c IntelAccelerator | grep -oE '"Device Utilization %"=[^,}]*|"gartUsedBytes"=[^,}]*'
 
 # 音频设备
 system_profiler SPAudioDataType | head -30
@@ -148,9 +234,10 @@ networksetup -listallhardwareports
 
 确认无误后，用 [ocvalidate](https://github.com/acidanthera/OpenCorePkg)（与 OpenCore 同版本）校验修改过的 config.plist。
 
-## 8. 升级 macOS 注意
+## 9. 升级 macOS 注意
 
 - 每次系统升级（build 号变化）后，`ForbiddenItlwm` / `BTLEAdvFixup` 需要配套升级，否则 WiFi/蓝牙可能失效。
 - `WhateverXe` 版本必须与 `WhateverXe Graphics` 配对（0.8.7 / 0.9.0 / 0.9.0-s0ix ↔ Graphics 0.4.6）。
-- 若使用 LoginWP 绿条修复，macOS 升级后需复核系统默认壁纸路径/文件名是否变化，必要时重做 4:2:0 镜像（见 [login-greenbar.md](login-greenbar.md)）。
+- 若使用 LoginWP 绿条修复，macOS 升级后需复核系统默认壁纸路径/文件名是否变化，必要时用 `assets/loginwp/` 素材重做镜像（见 [login-greenbar.md](login-greenbar.md)）。
+- 升级会覆盖 `WhateverXe Graphics` 装入的系统扩展，升级后重新安装同版本 pkg 并重启。
 - 升级前请保留旧 EFI 备份与可启动 U 盘。

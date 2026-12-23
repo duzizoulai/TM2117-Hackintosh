@@ -3,7 +3,7 @@
 > 面板：三星 SDC416A / ATNA40YK05-0，2880×1800 eDP 1.4 OLED，90Hz
 > 当前基线：WhateverXe **0.9.0** + jkbuha S0ix 补丁 + 三星 OLED 补丁（合并编译，RELEASE）
 > 配套：WhateverXe Graphics 0.4.6 + AMFIAnchor 0.1.2（含 Injector）
-> 产物：`EFI/OC/Kexts/WhateverXe.kext`（二进制 2,140,344 B，sha256 `2f12a73b255bfecc01ceb5caa23b1cc65efa75eec631e67c6f056446622bbc5b`）
+> 产物：`EFI/OC/Kexts/WhateverXe.kext`（现役二进制 2,141,008 B，sha256 `6d4e31d507dfb768b51530ec6de11b02ae6e0678f1effaed1a5340d0a7c9e7bf`，在该合并版基础上另含 GPU 利用率上报；合并编译原产物为 2,140,344 B / `2f12a73b…`，无利用率上报）
 
 ## 为什么需要补丁
 
@@ -56,6 +56,6 @@
 ## 版本配对与注意
 
 - **WhateverXe 必须与 WhateverXe Graphics 配对**：0.8.7 / 0.9.0 / 0.9.0-s0ix ↔ Graphics 0.4.6。
-- 本仓库 EFI 中的 `WhateverXe.kext` 为 **0.9.0-s0ix 合并版**。
+- 本仓库 EFI 中的 `WhateverXe.kext` 为 **0.9.0-s0ix 合并版 + GPU 利用率上报**（`6d4e31d5` 二进制；该项目上游无对应源码）。
 - 补丁解决的是"点亮内屏"；登录界面绿条是独立的 HEVC 4:4:4 → Metal 采样问题，见 [login-greenbar.md](login-greenbar.md)（换 4:2:0 镜像解决，不依赖驱动补丁）。
 - 换其他面板的机器时补丁可能不适用，甚至黑屏——请先保留可启动 U 盘。

@@ -10,6 +10,8 @@
 
 **修复（已实测）**：把登录默认壁纸替换为同画面的 4:2:0 HEIC 只读镜像（APFS 卷 `LoginWP` + `/etc/fstab` `noauto` + LaunchDaemon 开机挂载到 `/System/Library/Wallpapers/.default`）。仓库 `scripts/` 提供 `install-loginwp.sh` / `fix-loginwp.sh` / `uninstall-loginwp.sh`。
 
+本仓库 `assets/loginwp/` 已带现成 4:2:0 素材：`DefaultAerial.heic`（786,341 B，`hvcC chroma_format=1`）与 `DefaultAerial.jpg`（1,325,361 B）。直接拷进 `LoginWP` 卷再跑 `install-loginwp.sh` 即可，**可跳过 `sips` 重建**（HEIC→PNG→HEIC）；只在素材丢失或系统壁纸画面/文件名变化时才需要重新转码。
+
 **临时规避**：开启自动登录（系统设置 → 用户与群组 → 自动登录），开机直接进桌面。
 
 完整根因、像素指纹、踩坑与上游 issue 要点见 [login-greenbar.md](login-greenbar.md)。
@@ -53,9 +55,16 @@
 
 详见 [internal-mic.md](internal-mic.md)。
 
-## 5. 电池读数异常（非原装电池）
+## 5. 电池读数异常（循环 65535 / 设计容量与满充颠倒）
 
-本机已更换**非原装电池**，因此容量、循环计数（显示 65535，0xFFFF 溢出）、健康度（「Service Recommended」）等读数均不可参考——这不是 SMCBatteryManager 的 bug，是电池本身 BMS 数据不被正确解析。充放电、电量显示本身正常，无需处理。掉电判据一律用 `AppleRawCurrentCapacity` 差值，不信 `Charge:xx%` 陈旧读数。
+本机为第三方电池，但 65535 与容量颠倒**不是**电池本身的数据问题，而是两个可定位的读取逻辑缺陷：
+
+- DSDT `BAT0._BIX` 索引 8（CycleCount）保留未知值 `0xFFFFFFFF`，VirtualSMC `B0CT::readAccess` 截断低 16 位后得到 65535；
+- `_BIX` 返回的设计容量小于满充容量时，SMCBatteryManager `validateData` 会强制交换两值，导致设计与满充颠倒。
+
+处理方式见 [patched-kexts.md](patched-kexts.md) 的 SMCBatteryManager 行（三处等长二进制补丁；仓库 EFI 内为未打补丁的原版二进制）。补丁后应为 `CycleCount=0` / `DesignCapacity=9090` / `Full Charge Capacity=9328` / Condition Normal。充放电与电量百分比显示本身正常。
+
+掉电判据一律用 `AppleRawCurrentCapacity` 差值，不信 `Charge:xx%` 陈旧读数。
 
 ## 6. CPU 温度读不到
 
@@ -146,6 +155,7 @@ pmset -g assertions
 2. **首个显著阻塞项 = 蓝牙链**：禁蓝牙三 kext 降 35%。其中 BTLEAdvFixup 只挂 `IOResources`，实际 hook `/usr/sbin/bluetoothd` 与 `IOUSBHostFamily`（扩展广播 `BTLEAdvAdvSets`/`BTLEAdvExtAdv*` 与 IRK 身份解析），让 Intel AX211 持续广播以支持 Continuity/AirDrop/Handoff —— 代价是 USB 挂载的 BT 控制器无法进低功耗。可用 `-btleadvoff` 关闭广播但保留蓝牙链路（`-btlenoscan` 关扫描，`-btleadvlog` 发布 ioreg 统计）。
 3. **放大器 1**：盖子霍尔传感器抖动 → LID0 3–7min/次伪唤醒（`lidwake=1` 时）；`lidwake=0` 可消除。
 4. **放大器 2**：`standby=0` + `hibernatemode=0` 无深睡兜底。
+5. **待验证（优先级低于 S0ix 主线）**：`-disablegfxfirmware` 关掉 GuC 后，host-RPS 拿不到活动采样，GT 疑为常驻 RP0（上游 [WhateverXe #176](https://github.com/b00t0x/WhateverXe/issues/176) 已有 ADL-U `46A8` / RPL-HX 复现）。它只影响合盖前的活跃/半活跃态功耗，**不能解释睡眠中的掉电**；待 S0ix 主线收口后再作为轮 10 单变量对照（自编译 RC6 计数器 governor）。注：GPU 利用率上报已由现役 `6d4e31d5` 二进制版 WhateverXe 补齐（见[第 19 节](#19-gpu-利用率读不到--恒-0)），属性可读不代表 GT 频率已下探，本项仍待验证。
 
 **已排除**：AweSun 卸载、`-tgldmic` 恢复、WhateverXe 0.9.0-s0ix 三变量均非主因；触摸屏轮询在深睡中会停（`setPowerState(0)` → `stopInterrupt()`），非直接嫌疑；kext 的 IOLog 不进 unified log，判据只用 raw 容量差 + pmset 计数；本机 unified log 基本为空（轮 3 后 `log show` 0 行），取证靠 ioreg 属性 + pmset 计数 + raw 容量。
 
@@ -156,7 +166,7 @@ pmset -g assertions
 sudo pmset -a lidwake 0 womp 0 ttyskeepawake 0 proximitywake 0
 ```
 
-**待续单变量排查**：轮 3b 只关 BTLEAdvFixup 广播（`-btleadvoff`，保留蓝牙鼠标/耳机）→ 轮 4 禁 ForbiddenItlwm → 轮 5 触摸屏 TPL1 不枚举 → 轮 6 去 `-tgldmic` → 轮 7 禁 S0ixStandby 对照 → 轮 8 `standby=1 hibernatemode=25` 兜底。每轮只改一个变量、改前备份、U 盘兜底 EFI 不动。
+**待续单变量排查**：轮 3b 只关 BTLEAdvFixup 广播（`-btleadvoff`，保留蓝牙鼠标/耳机）→ 轮 4 禁 ForbiddenItlwm → 轮 5 触摸屏 TPL1 不枚举 → 轮 6 去 `-tgldmic` → 轮 7 禁 S0ixStandby 对照 → 轮 8 `standby=1 hibernatemode=25` 兜底 → 轮 10 GT 频率对照（自编译 RC6 计数器 governor，见 #176，优先级最低）。每轮只改一个变量、改前备份、U 盘兜底 EFI 不动。
 
 相关脚本：`scripts/wex090-s0ix-status.sh`（S0ix 属性检查）、`scripts/restore-after-sleep-test.sh`（恢复日常 pmset/boot-args）。
 
@@ -211,3 +221,44 @@ sudo pmset -a lidwake 0 womp 0 ttyskeepawake 0 proximitywake 0
 - 构造函数显式初始化缓存状态。
 
 EFI 中的 `VoodooHDA_BL.kext` 已替换为修复版二进制（631,168 B，sha256 `2520fb9185ae2598e5d5ed6931d444ffd2e7cd0e3c8bda9a7f2710de60879e29`）。验证：静音 70% 时 440Hz 幅度 0.0018（静音），取消静音 0.51（有声）。
+
+## 19. GPU 利用率读不到 / 恒 0
+
+**现象**：Stats 的 GPU 面板利用率恒为 0，或 `ioreg` 里根本查不到 `Device Utilization %` 键；其余核显功能（Metal 2、1536 MB 动态显存、亮度、内屏）正常。
+
+**根因（两条叠加）**：
+
+1. **GuC 被关闭**：`-disablegfxfirmware` 是 WhateverXe 加速的必需参数（去掉后加速完全失效，已实测证伪并回滚），而利用率上报正是经由 GuC / host-RPS 采样链路获取，所以该链路先天不完整。
+2. **WEX 版本差异**：是否向上报 `Device Utilization %` 取决于 EFI 内 WhateverXe 二进制的版本。本项目的自编译合并版 `2f12a73b`（2,140,344 B，0.9.0 + S0ix + 三星 OLED）**不含**利用率上报；现役 `6d4e31d5`（2,141,008 B，sha256 `6d4e31d507dfb768b51530ec6de11b02ae6e0678f1effaed1a5340d0a7c9e7bf`）在其基础上带 `TGLUtilizationSample` / `TGLUtilizationStatsReady` / `Device Utilization %`，S0ix 与 OLED 相关属性全部保留。**上游无该二进制对应的源码**，只能整二进制替换。
+
+**取值与确认命令**：
+
+```bash
+# 1) 精确取值（有值即上报正常）
+ioreg -lw0 -r -c IntelAccelerator | grep -oE '"Device Utilization %"=[^,}]*|"gartUsedBytes"=[^,}]*'
+
+# 2) 看该属性是否真的被发布（找不到 PerformanceStatistics 里的键即为旧二进制）
+ioreg -lw0 -r -c IntelAccelerator | grep -i 'PerformanceStatistics' -A 30 | grep -i 'Utilization\|gart'
+
+# 3) 核对当前实际加载的 WhateverXe 版本
+kmutil showloaded --list-only | grep -i WhateverXe
+```
+
+**解决方式**：把内置 ESP 里的 `WhateverXe.kext/Contents/MacOS/WhateverXe` 换成 `6d4e31d5` 版本，`config.plist` 不动，重启加载。
+
+```bash
+diskutil mount disk0s1                                   # → /Volumes/EFI
+sudo cp -R /Volumes/EFI/EFI/OC/Kexts/WhateverXe.kext ~/whateverxe-backup.kext   # 备份旧版
+sudo cp ~/Downloads/WhateverXe-6d4e31d5 /Volumes/EFI/EFI/OC/Kexts/WhateverXe.kext/Contents/MacOS/WhateverXe
+shasum -a 256 /Volumes/EFI/EFI/OC/Kexts/WhateverXe.kext/Contents/MacOS/WhateverXe  # 应为 6d4e31d5…
+xattr -d com.apple.quarantine /Volumes/EFI/EFI/OC/Kexts/WhateverXe.kext 2>/dev/null
+diskutil unmount /Volumes/EFI
+sudo reboot
+```
+
+- 只替换这一个二进制，boot-args 与 `config.plist` 完全不变；`-disablegfxfirmware` 继续保持。
+- 若替换后仍恒 0，先确认启动源是内置 ESP 而不是 U 盘（U 盘里那份通常是旧 `2f12a73b`），再用上面的 `kmutil showloaded` 核对实际加载版本。
+
+**配套 Stats 内存字段补丁**：Stats 3.1.4 读 `PerformanceStatistics["In use system memory"]`，而 `IntelAccelerator` 实际发布的是 `gartUsedBytes`，因此「内存占用 / 内存使用历史」无值。做法是对 Stats 内置的 `GPU.framework` 主二进制做**等长字符串替换** `"In use system memory\0"` → `"gartUsedBytes\0"`（x86_64 slice offset `207584`），然后 ad-hoc 重签 framework 与外层 app（`SMC.Helper` 保持官方签名），替换前备份原 framework。实测 `gartUsedBytes` 随负载实时变化（如 484,520,448 → 688,058,368）。**Stats 更新会覆盖补丁，升级后需重跑补丁脚本**。仓库不随附打过补丁的 framework，见 [patched-kexts.md](patched-kexts.md)。
+
+**补不出来的部分**：ANE 利用率、FPS 无值属 Stats v3.1.4 的编译期裁剪（`#if arch(arm64)`）与平台数据源缺失（ANE 需 Apple Neural Engine + IOReport Energy Model，FPS 需 DCP swap 通道），Intel 平台无法通过 EFI 或二进制补丁补出。

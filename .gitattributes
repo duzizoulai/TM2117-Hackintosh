@@ -7,6 +7,9 @@
 *.efi binary
 *.aml binary
 *.pkg binary
+*.heic binary
+*.jpg binary
+*.jpeg binary
 *.kext binary
 *.kext/** binary
 **/_CodeSignature/** binary
