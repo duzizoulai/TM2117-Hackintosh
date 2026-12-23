@@ -50,7 +50,7 @@ let cg = ctx.createCGImage(ci, from: ci.extent)               // → 绿带 + �
 
 | 组件 | 内容 |
 |---|---|
-| APFS 卷 | `LoginWP`（建议 quota 256MB），内含 `DefaultAerial.heic`（`sips` 从原图经 HEIC→PNG→HEIC 生成，`hvcC chroma_format=1`，约 786KB）与 `DefaultAerial.jpg` |
+| APFS 卷 | `LoginWP`（建议 quota 256MB），内含 `DefaultAerial.heic`（`scripts/make-loginwp-assets.sh` 一键生成：`sips` 从原图经 HEIC→PNG→HEIC，`hvcC chroma_format=1`，约 786KB）与 `DefaultAerial.jpg` |
 | `/etc/fstab` | `UUID=<LoginWP卷UUID> none apfs ro,noauto 0 0`（禁止自动挂到 `/Volumes`） |
 | LaunchDaemon | `com.tm2117.loginwp` → `/usr/local/bin/loginwp-mount.sh`（`RunAtLoad`） |
 | 挂载动作 | 先卸 `/Volumes/LoginWP`，再 `mount_apfs -o ro /dev/diskXsY /System/Library/Wallpapers/.default` |
@@ -58,12 +58,19 @@ let cg = ctx.createCGImage(ci, from: ci.extent)               // → 绿带 + �
 仓库 `scripts/` 提供完整脚本：
 
 ```bash
-sudo bash scripts/install-loginwp.sh     # 首次安装（需先建好 LoginWP 卷并放入 4:2:0 文件）
+sudo bash scripts/install-loginwp.sh     # 首次安装（需先建好 LoginWP 卷，并用 make-loginwp-assets.sh 生成的 4:2:0 文件放入卷内）
 sudo bash scripts/fix-loginwp.sh         # 卷被自动挂到 /Volumes 导致"假成功"时修复
 sudo bash scripts/uninstall-loginwp.sh   # 完整回滚（卸载卷、清 fstab、删守护进程）
 ```
 
 脚本内的卷 UUID / 设备名是实测机器示例值，换机后请按 `diskutil info` 替换。
+
+素材不必手工转码，直接运行下面脚本即可一键完成（内部就是 `sips` 的 HEIC→PNG→HEIC 与 JPG 两步，默认输出 `./loginwp-assets/`，其中 `DefaultAerial.heic` 为 4:2:0）：
+
+```bash
+bash scripts/make-loginwp-assets.sh            # 输出到 ./loginwp-assets/
+cp loginwp-assets/DefaultAerial.heic loginwp-assets/DefaultAerial.jpg /Volumes/LoginWP/
+```
 
 ### 验证
 
@@ -76,7 +83,7 @@ sudo bash scripts/uninstall-loginwp.sh   # 完整回滚（卸载卷、清 fstab�
 1. **不要试图往 `/var/db/Wallpapers/<UUID>/Wallpaper.png` 塞图**：开机后该目录被系统保护，连 root 也会被拒（`chmod`/`touch` EPERM），SecurityAgent 最终回退默认 HEIC。
 2. **`diskutil mount -mountPoint <目标>` 会假成功**：卷被 DiskArbitration 自动挂到 `/Volumes/LoginWP` 时，命令返回成功但不会改挂载点。必须用 `/etc/fstab` 的 `noauto` + `mount_apfs` 显式指定挂载点。
 3. **挂载时机**：必须在 loginwindow 读壁纸前完成；LaunchDaemon `RunAtLoad` 实测开机 +2s 即可。
-4. **替换文件必须是真 4:2:0**：用 `sips -s format heic` 从 PNG 转出，确认 `hvcC` 中 `chroma_format=1`。
+4. **替换文件必须是真 4:2:0**：用 `sips -s format heic` 从 PNG 转出，确认 `hvcC` 中 `chroma_format=1`；直接运行 `scripts/make-loginwp-assets.sh` 可免去手工拼命令行。
 
 ## 五、边界与临时替代
 

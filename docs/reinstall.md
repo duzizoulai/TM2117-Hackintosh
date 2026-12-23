@@ -13,7 +13,7 @@
 | U 盘 | ≥ 32 GB，制作过程会清空；**装完后保留作急救/重装盘，不要格式化** |
 | EFI | 本仓库 `EFI/`，使用前先把三码填成你自己的（见第三节） |
 | 核显加速 pkg | **WhateverXe Graphics 0.4.6**（上游 Releases 下载，约 95 MB；本仓库不分发） |
-| 可选组件 | `tools/TGLDmic-HAL/TGLDmic-driver-component.pkg`（内置麦）、`assets/loginwp/`（登录界面壁纸素材）、`scripts/install-hotkeys.sh`（热键） |
+| 可选组件 | `tools/TGLDmic-HAL/TGLDmic-driver-component.pkg`（内置麦）、`scripts/make-loginwp-assets.sh`（生成登录界面壁纸素材）、`scripts/install-hotkeys.sh`（热键） |
 | 写盘工具 | macOS 侧 `createinstallmedia`；Windows 侧 balenaEtcher + `diskpart`（或 DiskGenius） |
 | 备份 | 旧盘上有用的数据先拷走；重装后旧系统、旧 LoginWP 卷、旧 ESP 均不可恢复 |
 
@@ -32,7 +32,13 @@ diskutil mount diskXs1
 rm -rf /Volumes/EFI/EFI           # 镜像自带的 EFI 先删
 cp -R /path/to/repo/EFI /Volumes/EFI/
 find /Volumes/EFI/EFI -name "._*" -delete
+
+# 3) 覆盖为安装期配置
+cp /path/to/repo/EFI-install/config.plist /Volumes/EFI/EFI/OC/config.plist
+find /Volumes/EFI/EFI -name "._*" -delete
 ```
+
+> 安装期配置（`EFI-install/config.plist`）与日常版 `EFI/OC/config.plist` 只有 6 处差异：boot-args 末尾追加 ` -v keepsyms=1 debug=0x100`、`ShowPicker=true`、`Timeout=10`、`HideAuxiliary=false`、`SysReport=false`、`PanicNoKextDump=false`。前四项让开机可见菜单与滚屏日志、panic 时停屏；后两项避免安装期反复往 ESP 写报告。完整对照见 [EFI-install/README.md](../EFI-install/README.md)。Windows 侧同样操作：把 `config.plist` 覆盖到 U 盘 ESP 的 `EFI\OC\config.plist`。系统稳定后换回日常版 `EFI/OC/config.plist`（去掉 `-v` 滚屏与 panic 停屏）。
 
 ### 2.2 Windows 环境
 
@@ -71,7 +77,7 @@ Test-Path Z:\EFI\OC\OpenCore.efi                        # True
 
 ## 三、填入你自己的 SMBIOS 三码
 
-本仓库 `EFI/OC/config.plist` 的 `PlatformInfo → Generic` 中 `MLB` / `SystemSerialNumber` / `SystemUUID` / `ROM` 已清空。用 [GenSMBIOS](https://github.com/corpnewt/GenSMBIOS) 按 `MacBookPro16,1` 生成后填入；`ROM` 填本机网卡 MAC 或随机 6 字节。
+本仓库 `EFI/OC/config.plist` 的 `PlatformInfo → Generic` 中 `MLB` / `SystemSerialNumber` / `SystemUUID` / `ROM` 已清空（`EFI-install/config.plist` 同样为空值，两份各填一次）。用 [GenSMBIOS](https://github.com/corpnewt/GenSMBIOS) 按 `MacBookPro16,1` 生成后填入；`ROM` 填本机网卡 MAC 或随机 6 字节。
 
 - 三码属于个人凭据：不要提交、不要截图外发、不要写进日志。
 - 三码变化后若 iCloud / iMessage 异常，回 OpenCore 菜单执行一次 Reset NVRAM。
@@ -171,16 +177,19 @@ diskutil unmount /Volumes/EFI
 
 ### 6.5 重建登录界面壁纸镜像（LoginWP）
 
-系统默认壁纸 `DefaultAerial.heic` 是 HEVC 4:4:4，本机 Metal 路径渲染该格式时出现竖/横绿条与偏蓝。用本仓库 `assets/loginwp/` 的 4:2:0 素材直接替换，**不必再用 `sips` 从系统原图重建**。
+系统默认壁纸 `DefaultAerial.heic` 是 HEVC 4:4:4，本机 Metal 路径渲染该格式时出现竖/横绿条与偏蓝。先用脚本从系统壁纸生成同画面的 4:2:0 素材，再替换到 LoginWP 卷：
 
 ```bash
-# 1) 建 APFS 卷并放素材
+# 1) 生成 4:2:0 素材（默认输出到 ./loginwp-assets/）
+bash scripts/make-loginwp-assets.sh
+
+# 2) 建 APFS 卷并放素材
 diskutil apfs addVolume disk0 APFS LoginWP -quota 256m
 diskutil mount LoginWP                             # 挂载点 /Volumes/LoginWP
-cp assets/loginwp/DefaultAerial.heic assets/loginwp/DefaultAerial.jpg /Volumes/LoginWP/
+cp loginwp-assets/DefaultAerial.heic loginwp-assets/DefaultAerial.jpg /Volumes/LoginWP/
 diskutil unmount /Volumes/LoginWP
 
-# 2) 写 fstab + 装 LaunchDaemon（脚本从 diskutil info 读卷 UUID 与设备号）
+# 3) 写 fstab + 装 LaunchDaemon（脚本从 diskutil info 读卷 UUID 与设备号）
 sudo mkdir -p /usr/local/bin
 sudo bash scripts/install-loginwp.sh
 ```
@@ -188,7 +197,7 @@ sudo bash scripts/install-loginwp.sh
 - 脚本会往 `/etc/fstab` 写 `UUID=<LoginWP卷UUID> none apfs ro,noauto 0 0`，防止卷自动挂到 `/Volumes`，并安装 `com.tm2117.loginwp` LaunchDaemon 在开机时把卷只读挂载覆盖 `/System/Library/Wallpapers/.default`。
 - fstab 生效后卷只读，需要再往里写文件时先 `sudo mount_apfs -o rw /dev/diskXsY /Volumes/LoginWP`。
 - 验收：`grep mounted /var/log/loginwp.log` 出现 `mounted ... -> /System/Library/Wallpapers/.default`；注销到登录界面肉眼确认无绿条、无偏蓝（`diskutil unmount` 后重新登录也可快速复核）。
-- 素材需要重建时（例如系统壁纸画面变化）：`sips` 把 `/System/Library/Wallpapers/.default/DefaultAerial.heic` 先转 PNG 再转 HEIC 与 JPG，并核对 HEIC 大小为 786,341 B、`hvcC` 为 `profile=1 / chroma_format=1`。
+- 素材需要重建时（例如系统壁纸画面变化）重跑 `scripts/make-loginwp-assets.sh` 再覆盖卷内文件，确认生成物为 4:2:0（`hvcC chroma_format=1`）即可。
 - 卸载：`sudo bash scripts/uninstall-loginwp.sh`。
 
 ### 6.6 内置麦克风 HAL 插件
@@ -245,7 +254,7 @@ bash scripts/install-hotkeys.sh
 | ESP 挂载失败或挂到错误卷 | 两个 ESP 都叫 `/Volumes/EFI`，先卸载再挂另一个；`diskutil list` 核对设备号 |
 | 安装登录壁纸守护时报 `/usr/local/bin` 不存在 | 新系统需先 `sudo mkdir -p /usr/local/bin` |
 | LoginWP 卷写不进文件 | fstab `ro,noauto` 已生效，先 `sudo mount_apfs -o rw /dev/diskXsY /Volumes/LoginWP` |
-| 登录界面仍有绿条 | 确认卷已只读挂载到 `/System/Library/Wallpapers/.default`（看 `/var/log/loginwp.log`），并核对素材为 786,341 B 的 4:2:0 HEIC |
+| 登录界面仍有绿条 | 确认卷已只读挂载到 `/System/Library/Wallpapers/.default`（看 `/var/log/loginwp.log`），必要时重跑 `scripts/make-loginwp-assets.sh` 重新生成 4:2:0 素材 |
 
 ## 九、回滚与兜底
 

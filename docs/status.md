@@ -11,7 +11,7 @@
 | 核显 Metal 2 | 动态显存 **1536 MB**（WhateverXe 0.9.0-utilization `6d4e31d5` + WhateverXe Graphics 0.4.6；`IntelAccelerator` 存在） |
 | GPU 利用率 | ✅ 可读：`ioreg -lw0 -r -c IntelAccelerator` 能取到 `Device Utilization %`（实测 80 / 91 跳动），Stats 3.1.4 出数。**需 EFI 内为 `6d4e31d5` 二进制**（旧版 `2f12a73b` 不含上报）；`-disablegfxfirmware` 仍是加速必需，二者不冲突 |
 | 内屏 2880×1800 OLED @90Hz | 使用 1680×1050 HiDPI 档；亮度滑块与亮度键可用 |
-| **登录界面默认壁纸** | **绿条已修复**：LoginWP 4:2:0 只读镜像 + LaunchDaemon，冷启动无绿带/横条/偏蓝；素材见 `assets/loginwp/`（[说明](login-greenbar.md)） |
+| **登录界面默认壁纸** | **绿条已修复**：LoginWP 4:2:0 只读镜像 + LaunchDaemon，冷启动无绿带/横条/偏蓝；素材用 `scripts/make-loginwp-assets.sh` 本地生成（[说明](login-greenbar.md)） |
 | 扬声器 / 3.5mm 耳麦 | VoodooHDA_BL（CX11880）；耳机麦已修（ADC19→nid25 补丁）；**重启后静音无效已修复**（自编译 mute fix：输入引擎不再改写输出 DAC nid16 amp，静音时音量恢复保持 PCM=0；复测静音 0.0018 / 取消静音 0.51） |
 | 内置麦克风 | TGLDmic（需装 HAL 插件），`TGLDmicPhase=4 / BootResult=OK FW_READY`，峰值 -16 ~ -12 dBFS |
 | Wi-Fi AX211 | ForbiddenItlwm 0.8.0 + `itlwm_he=1`：PHY 显示 **802.11ax**（MCS11@160MHz≈2402Mbit），5GHz 可用（无 6GHz） |

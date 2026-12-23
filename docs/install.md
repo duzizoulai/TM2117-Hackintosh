@@ -55,7 +55,13 @@ diskutil mount diskXs1
 rm -rf /Volumes/EFI/EFI
 cp -R /path/to/repo/EFI /Volumes/EFI/
 find /Volumes/EFI/EFI -name "._*" -delete   # 清理 AppleDouble 残留
+
+# 3) 覆盖为安装期配置（带 -v 与 panic 停屏，便于定位卡住的阶段）
+cp /path/to/repo/EFI-install/config.plist /Volumes/EFI/EFI/OC/config.plist
+find /Volumes/EFI/EFI -name "._*" -delete   # 覆盖后再清一次
 ```
+
+安装期配置与日常版 `EFI/OC/config.plist` 只有 6 处差异（boot-args 追加 ` -v keepsyms=1 debug=0x100`、`ShowPicker=true`、`Timeout=10`、`HideAuxiliary=false`、`SysReport=false`、`PanicNoKextDump=false`），详见 [EFI-install/README.md](../EFI-install/README.md)。两份 config 的三码都是空值，第 2 步生成后要各填一次。系统稳定后把 `EFI/OC/config.plist` 换回内置 ESP。
 
 校验结构（不要套娃成 `EFI/EFI`）：
 
@@ -139,18 +145,24 @@ diskutil unmount /Volumes/EFI
 
 ### 6.4 修复登录界面绿条（可选，推荐）
 
-绿条根因是系统默认壁纸 HEVC 4:4:4 在本机 Metal/CoreImage 下的色度采样错误。本仓库已备好同画面的 4:2:0 素材，**可直接用，不必再跑 `sips` 重建**：
+绿条根因是系统默认壁纸 HEVC 4:4:4 在本机 Metal/CoreImage 下的色度采样错误。先运行生成脚本，从系统壁纸重编码出同画面的 4:2:0 素材：
+
+```bash
+bash scripts/make-loginwp-assets.sh          # 默认输出到 ./loginwp-assets/
+```
 
 | 文件 | 说明 |
 |---|---|
-| `assets/loginwp/DefaultAerial.heic` | 4:2:0 HEIC（786,341 B，`hvcC chroma_format=1`） |
-| `assets/loginwp/DefaultAerial.jpg` | 同画面 JPEG（1,325,361 B），用于部分界面的 JPG 回落 |
+| `loginwp-assets/DefaultAerial.heic` | 4:2:0 HEIC（约 786 KB），登录界面实际使用的文件 |
+| `loginwp-assets/DefaultAerial.jpg` | 同画面 JPEG（约 1.3 MB），用于部分界面的 JPG 回落 |
+
+生成后 `hvcC` 应为 `chroma_format=1`；尺寸与本机 4:2:0 版本一致即可，不绑定具体字节数。
 
 ```bash
 # 1) 建 APFS 卷并放入素材（卷名 LoginWP，建议 quota 256MB）
 diskutil apfs addVolume disk0 APFS LoginWP -quota 256m
 diskutil mount LoginWP
-cp assets/loginwp/DefaultAerial.heic assets/loginwp/DefaultAerial.jpg /Volumes/LoginWP/
+cp loginwp-assets/DefaultAerial.heic loginwp-assets/DefaultAerial.jpg /Volumes/LoginWP/
 # 2) 部署 fstab + LaunchDaemon 并只读挂载到系统壁纸目录
 sudo bash scripts/install-loginwp.sh
 ```
@@ -158,7 +170,7 @@ sudo bash scripts/install-loginwp.sh
 - `/etc/fstab` 写 `UUID=<LoginWP卷UUID> none apfs ro,noauto 0 0`，阻止卷自动挂到 `/Volumes`；卷变只读后要写文件需 `mount_apfs -o rw`。
 - 守护 `/Library/LaunchDaemons/com.tm2117.loginwp.plist` + `/usr/local/bin/loginwp-mount.sh`（新系统需先 `mkdir -p /usr/local/bin`），开机把卷只读挂载覆盖 `/System/Library/Wallpapers/.default`，日志 `/var/log/loginwp.log`。
 - 验收：`grep mounted /var/log/loginwp.log` 出现 `mounted ... -> /System/Library/Wallpapers/.default`，且登录界面肉眼确认无竖/横绿条、无偏蓝。
-- 若想自行从系统原图重建素材：`sips` 把 `/System/Library/Wallpapers/.default/DefaultAerial.heic` 先转 PNG 再转 HEIC 与 JPG，并核对 HEIC 为 786,341 B、`hvcC` 为 `profile=1 / chroma_format=1`。
+- 素材需重建时（系统壁纸画面或文件名变化）重跑 `scripts/make-loginwp-assets.sh` 即可，脚本内部完成 HEIC→PNG→HEIC 与 JPG 两步转码，不必手工拼 `sips` 命令。
 
 临时替代：系统设置 → 用户与群组 → 自动登录，冷启动直接进桌面跳过该界面（不解决其他 4:4:4 HEIC 在 CoreImage/Metal 下的显示问题）。完整根因见 [login-greenbar.md](login-greenbar.md)。
 
@@ -238,6 +250,6 @@ networksetup -listallhardwareports
 
 - 每次系统升级（build 号变化）后，`ForbiddenItlwm` / `BTLEAdvFixup` 需要配套升级，否则 WiFi/蓝牙可能失效。
 - `WhateverXe` 版本必须与 `WhateverXe Graphics` 配对（0.8.7 / 0.9.0 / 0.9.0-s0ix ↔ Graphics 0.4.6）。
-- 若使用 LoginWP 绿条修复，macOS 升级后需复核系统默认壁纸路径/文件名是否变化，必要时用 `assets/loginwp/` 素材重做镜像（见 [login-greenbar.md](login-greenbar.md)）。
+- 若使用 LoginWP 绿条修复，macOS 升级后需复核系统默认壁纸路径/文件名是否变化，必要时重跑 `scripts/make-loginwp-assets.sh` 生成素材并重做镜像（见 [login-greenbar.md](login-greenbar.md)）。
 - 升级会覆盖 `WhateverXe Graphics` 装入的系统扩展，升级后重新安装同版本 pkg 并重启。
 - 升级前请保留旧 EFI 备份与可启动 U 盘。

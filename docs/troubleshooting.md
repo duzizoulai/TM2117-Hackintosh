@@ -10,7 +10,7 @@
 
 **修复（已实测）**：把登录默认壁纸替换为同画面的 4:2:0 HEIC 只读镜像（APFS 卷 `LoginWP` + `/etc/fstab` `noauto` + LaunchDaemon 开机挂载到 `/System/Library/Wallpapers/.default`）。仓库 `scripts/` 提供 `install-loginwp.sh` / `fix-loginwp.sh` / `uninstall-loginwp.sh`。
 
-本仓库 `assets/loginwp/` 已带现成 4:2:0 素材：`DefaultAerial.heic`（786,341 B，`hvcC chroma_format=1`）与 `DefaultAerial.jpg`（1,325,361 B）。直接拷进 `LoginWP` 卷再跑 `install-loginwp.sh` 即可，**可跳过 `sips` 重建**（HEIC→PNG→HEIC）；只在素材丢失或系统壁纸画面/文件名变化时才需要重新转码。
+用 `scripts/make-loginwp-assets.sh` 本机生成 4:2:0 素材（约 786 KB），不必手工跑 `sips`：`bash scripts/make-loginwp-assets.sh` 默认输出到 `./loginwp-assets/`，把其中的 `DefaultAerial.heic` / `DefaultAerial.jpg` 拷进 `LoginWP` 卷再跑 `install-loginwp.sh` 即可。只在系统壁纸画面或文件名变化时才需要重新生成。
 
 **临时规避**：开启自动登录（系统设置 → 用户与群组 → 自动登录），开机直接进桌面。
 
