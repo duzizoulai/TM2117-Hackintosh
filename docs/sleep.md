@@ -1,24 +1,24 @@
 # 睡眠与睡眠耗电（TM2117）
 
-本机睡眠功能是**通的**，但 macOS 侧进不了真 S0ix，所以合盖耗电曾长期停在 14–17%/h。**2026-12-26 已定案**：电池下改用 S4 兜底（`hibernatemode 25, standby 1`），掉电约 **0.04%/h**；真 S0ix 常规路线已走完，无现成解。排障索引见 [troubleshooting.md](troubleshooting.md)。
+本机睡眠功能是**通的**，但 macOS 侧进不了真 S0ix，所以合盖耗电曾长期停在 14–17%/h。**2026-12-26 已定案**：AC 与电池统一 `sudo pmset -a hibernatemode 25 standby 1`，合盖、 菜单睡眠、电源键短按、空闲自动睡眠四条路径均走 S4，长时实测 95 min **−0.26%**（约 0.16%/h）；真 S0ix 常规路线已走完，无现成解。排障索引见 [troubleshooting.md](troubleshooting.md)，原始采样索引见 [sleep-tests-20261226.md](sleep-tests-20261226.md)。
 
 ## 1. 结论（2026-12-26）
 
 | 问题 | 结论 |
 |---|---|
-| 耗电有没有解 | **有解，已落地**：电池合盖走 S4，约 0.04%/h，无黑屏挂死；插电保持 `hibernatemode 3` 正常睡眠 |
+| 耗电有没有解 | **有解，已落地**：AC 与电池统一 `hibernatemode 25, standby 1`，四条睡眠路径均走 S4，95 min 长时实测 −0.26%（约 0.16%/h），无黑屏挂死 |
 | 开盖即亮 + 约 0.4 W 的真 S0ix | **无现成解**：T0–T4 与 2026-12 全网社区方案均排除（详见第 4 节） |
 | Windows 走哪种 | 原生 Modern Standby（S0ix / DRIPS），不是 S3/S4，`powercfg /a` 中无 S3 |
 | 根因 | CPU 核心睡眠正常，但 **GT 全程停 C0、显示 DC5/DC6 从未进入、封装 C2–C10 全 0%、SLP_S0 恒 0**；macOS 缺 Intel PEP 跨电源域协调，`S0ixStandby 0.10.11` 只能在 S0 上模拟睡眠 |
 
-**S4 兜底的代价**：电池下合盖唤醒必须**按电源键**（开盖不亮），需锁屏输密码，恢复十几秒。日常建议：插电正常用；离座/过夜拔电合盖走 S4。
+**S4 兜底的方式与代价**：AC 与电池同一套策略，四条睡眠路径（合盖 / 菜单睡眠 / 电源键短按 / 空闲自动睡眠）都走 S4；唤醒统一按一下电源键 → 锁屏输密码 → 十几秒恢复，**开盖不亮**。日常按此使用即可，插电也不再走 S0 睡眠。
 
 ## 2. 睡眠能力现状
 
 | 项目 | 状态 | 依赖 |
 |---|---|---|
-| 合盖睡眠 / 开盖唤醒 | ✅（插电 `hibernatemode 3`） | `SSDT-LIDWAKE`（EC GPE `0x6e`）+ `lidwake` |
-| 电池合盖 S4 休眠 | ✅（`hibernatemode 25, standby 1`） | `powerd`，唤醒按电源键 |
+| 合盖 / 菜单睡眠 / 电源键短按 / 空闲自动睡眠 | ✅ 四条路径均走 S4（开盖不亮，按电源键唤醒） | `powerd`（`hibernatemode 25, standby 1`）；`SSDT-LIDWAKE` 仅用于 S0 路径的盖子事件 |
+| S4 唤醒 | ✅ | 按一下电源键 → 锁屏输密码 → 十几秒恢复（开盖不亮） |
 | 电源键唤醒 | ✅ | `-s0ixpwrbtnwake` |
 | 键盘 / 触控板唤醒 | ✅ | `DeepIdleInputWake` + VoodooPS2 / VoodooI2C |
 | 外接键鼠 / USB 唤醒 | ✅ | `USBToolBox` + `UTBMap` |
@@ -58,7 +58,7 @@
 | T1 熄屏空闲 | RAPL 4.31 W（末段 2.80 W）/ SMBus 3.81 W（末段 1.88 W） | PP1 核显降至 0.65 W |
 | C 状态 | P 核 C6 98.3%→99.9%；E 核 C7 25.3%→86.5% | 封装 C2–C10 **全程 0%**，`MSR_IA32_PKG_GT_C0_ANY` ≈100% |
 | 显示电源 | `DC_STATE_EN 0x0`（DC5/DC6 off） | 显示从未进低功耗态 |
-| T3 S4 验证 | `hibernatemode 25` 合盖 15.5 min | 断电休眠、`sleepimage` 重建、唤醒需密码（坐实 S4）；干净基线 9.4 min −4 raw ≈ 0.04%/h、约 0.3 W |
+| T3 S4 验证 | `hibernatemode 25` 合盖 15.5 min | 断电休眠、`sleepimage` 重建、唤醒需密码（坐实 S4）；12-23 干净基线 9.4 min −4 raw 的 **0.04% 为该段总掉电**，折合约 0.27%/h（约 0.2 W）；长时 95 min 实测见第 7 节 |
 | T4a `cstates=0x1ff` | 单变量 | 封装 C 状态仍全 0%，SLP_S0 0 us → XNU C 状态上限不是卡点 |
 | T4b `s0ixfn=0x198` | 单变量 | 仍无 DC5/DC6、GPU retained；跳过 PEP `_DSM` fn5/6 无效 |
 | Windows 对照 | SleepStudy | 连 Wi-Fi 0.758 W / 1.05%/h（DRIPS 90.5%）；飞行 0.415 W / 0.578%/h（95.5%） |
@@ -116,14 +116,26 @@ ioreg -lw0 -r -c IOPCIDevice | grep -iE "46a6|pm="
 
 可用性：本机 0.9.0-s0ix 源码 `restoreDisplay13ResourcesLocked()` 仍是持锁单次 `adlnWorkLoopTryClose()`、失败即 `return false`，`prepareDisplay13Wake()` 仍是单次读；但 0.9.0-s0ix 没有 `kern_display13_wake_gate.hpp` / `WEXDisplay13WakeGate` / `-wex-d13-sleep-wells`，**现役驱动没有这个修复**，需按 0.9.0 源码手工移植并重编译。边界：**它只修唤醒挂死，不修 S0ix 进不去、不降耗电**（SLP_S0 仍为 0）。本机已切 S4 兜底、不走 Deep Idle，移植优先级低。
 
-## 7. 剩余路径
+## 7. 长时合盖实测证据链（95 min，2026-12-26）
+
+| 项 | 记录 |
+|---|---|
+| 窗口 | 10:05–11:41，合盖 **95 min 19 s** |
+| 睡眠事件 | 无任何 Wake / DarkWake / Deep Idle（四条唤醒源均未触发） |
+| 容量 | 9328 → 9304 mAh，**−24 mAh / −0.26%** |
+| 折算 | **约 0.16%/h、约 0.12 W** |
+| 状态完整性 | `kern.boottime` 更新、`/var/vm/sleepimage` 重建、`ShutdownCause 5`、无新崩溃 |
+
+口径说明：−24 mAh 含开机后约 2 分钟负载与满充附近 gauge 漂移，因此 0.16%/h 属上限估计；S4 生效的判据是「断电休眠 + `sleepimage` 重建 + 唤醒需密码」，不能只看掉电数字。原始逐秒采样与 `iorep` 通道数据见 [sleep-tests-20261226.md](sleep-tests-20261226.md)。
+
+## 8. 剩余路径
 
 - 第 10 项 GT 频率对照：已间接排除（见第 4 节）。
 - 8B `-s0ixd3`：12-23 轮 9/9b 实测无改善。
 - 第 9 项 S4 兜底：已完成并验证。
 - 唯一剩余是自编译 WhateverXe [#299](https://github.com/b00t0x/WhateverXe/issues/299) 显示电源井补丁（RPL-P/RPL-U 有 PC10 99% 案例，但无 `46A6` 实测，且本机另叠 NVMe 链路限制），**确定性低、不建议冒险**。
 
-## 8. 经验教训
+## 9. 经验教训
 
 - `-btleadvoff` 会造成蓝牙控制器持久无法开启（`Address NULL`、`IntelBluetoothFirmware` probe 失败），热重启/删 NVRAM/冷启动均未立即恢复，**不可作为日常参数**。
 - 测耗电必须在 GPU 正常加速态下进行，否则数据不可比。

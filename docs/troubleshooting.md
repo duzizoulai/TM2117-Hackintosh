@@ -31,7 +31,7 @@
 
 排查顺序：① `pmset -g` 看睡眠状态与唤醒原因；② `log show --last 10m --predicate 'eventMessage CONTAINS "Wake"'` 看唤醒源；③ 确认上述 SSDT 均在 `OC/ACPI` 且 config 中已启用；④ `scripts/wex090-s0ix-status.sh` 检查 WEX S0ix 就绪属性。
 
-> 注意：睡眠**功能**正常不代表省电。真 S0ix 进不去（SLP_S0 恒 0、封装 C2–C10 全 0%、GT 常驻 C0），2026-12-26 已改用电池 S4 兜底（约 0.04%/h），见 [第 14 节](#14-睡眠耗电异常p0) 与 [睡眠专题](sleep.md)。另：12-26 熄屏场景（T0b）出现 `IGAccelDisplayPipe` 停摆 → WindowServer 看门狗挂死，与上游 #252 同平台同症状类别、机制高度同构（未证实同一 bug），合盖 S4 路径不复现。
+> 注意：睡眠**功能**正常不代表省电。真 S0ix 进不去（SLP_S0 恒 0、封装 C2–C10 全 0%、GT 常驻 C0），2026-12-26 已定案改用 S4 兜底：AC 与电池统一 `hibernatemode 25, standby 1`，四条睡眠路径均走 S4，95 min 长时实测 −0.26%（约 0.16%/h），唤醒按电源键。见 [第 14 节](#14-睡眠耗电异常p0) 与 [睡眠专题](sleep.md)。另：12-26 熄屏场景（T0b）出现 `IGAccelDisplayPipe` 停摆 → WindowServer 看门狗挂死，与上游 #252 同平台同症状类别、机制高度同构（未证实同一 bug），合盖 S4 路径不复现。
 
 ## 3. 触控板无输入 / 光标漂移 / 瞬移
 
@@ -142,7 +142,7 @@ pmset -g assertions
 
 > 完整实测表（轮 1–9b + T0–T4）、测量口径校准、S0ix 诊断路径与最终结论见 [睡眠专题](sleep.md)。
 
-**2026-12-26 定案**：T0–T4 完成。CPU 侧睡眠健康（P 核 C6 99.9%、E 核 C7 86.5%），但封装 C2–C10 全 0%、GT 常驻 C0、`DC_STATE_EN 0x0`（DC5/DC6 未进）、SLP_S0 恒 0；`cstates=0x1ff` 与 `s0ixfn=0x198` 两个单变量均无效。**已落地兜底**：电池 `hibernatemode 25, standby 1` 合盖走 S4，约 **0.04%/h**（9.4 min −4 raw），代价是按电源键唤醒 + 锁屏输密码 + 十几秒恢复；插电保持 `hibernatemode 3`。真 S0ix 无现成解（缺 PEP `INT33A1`）。
+**2026-12-26 定案**：T0–T4 完成。CPU 侧睡眠健康（P 核 C6 99.9%、E 核 C7 86.5%），但封装 C2–C10 全 0%、GT 常驻 C0、`DC_STATE_EN 0x0`（DC5/DC6 未进）、SLP_S0 恒 0；`cstates=0x1ff` 与 `s0ixfn=0x198` 两个单变量均无效。**已落地兜底**：AC 与电池统一 `sudo pmset -a hibernatemode 25 standby 1`，合盖 / 菜单睡眠 / 电源键短按 / 空闲自动睡眠**四条路径均走 S4**；唤醒统一按一下电源键 → 锁屏输密码 → 十几秒恢复（开盖不亮）。12-23 干净基线 9.4 min −4 raw 为**该段总掉电 0.04%**（折合约 0.27%/h）；10:05–11:41 长时合盖 **95 min 19 s** 无任何 Wake/DarkWake/Deep Idle，9328 → 9304 mAh（**−24 mAh / −0.26%**，含开机后约 2 min 负载与满充附近 gauge 漂移），折合约 **0.16%/h、约 0.12 W**，`kern.boottime` 更新、`sleepimage` 重建、`ShutdownCause 5` 完整、无新崩溃。真 S0ix 无现成解（缺 PEP `INT33A1`）。
 
 **实测数据**：
 
@@ -265,6 +265,6 @@ sudo reboot
 - 只替换这一个二进制，boot-args 与 `config.plist` 完全不变；`-disablegfxfirmware` 继续保持。
 - 若替换后仍恒 0，先确认启动源是内置 ESP 而不是 U 盘（U 盘里那份通常是旧 `2f12a73b`），再用上面的 `kmutil showloaded` 核对实际加载版本。
 
-**配套 Stats 内存字段补丁**：Stats 3.1.4 读 `PerformanceStatistics["In use system memory"]`，而 `IntelAccelerator` 实际发布的是 `gartUsedBytes`，因此「内存占用 / 内存使用历史」无值。做法是对 Stats 内置的 `GPU.framework` 主二进制做**等长字符串替换** `"In use system memory\0"` → `"gartUsedBytes\0"`（x86_64 slice offset `207584`），然后 ad-hoc 重签 framework 与外层 app（`SMC.Helper` 保持官方签名），替换前备份原 framework。实测 `gartUsedBytes` 随负载实时变化（如 484,520,448 → 688,058,368）。**Stats 更新会覆盖补丁，升级后需重跑补丁脚本**。仓库不随附打过补丁的 framework，见 [patched-kexts.md](patched-kexts.md)。
+**配套 Stats 内存字段补丁**：Stats 3.1.4 读 `PerformanceStatistics["In use system memory"]`，而 `IntelAccelerator` 实际发布的是 `gartUsedBytes`，因此「内存占用 / 内存使用历史」无值。**只替换字符串本身是无效的**：该键名是 Swift 编译期字符串字面量，长度硬编码在机器码里（x86_64 为 `movabsq $0xD000000000000014,%rdi`，fat offset `91056`；arm64 为 `mov x0,#0x14` + `movk x0,#0xd000,lsl#48`），仅把字符串换成短键名 + NUL 填充，Swift 仍按 20 字节构造出 `gartUsedBytes\0\0\0\0\0\0\0`，查字典返回 nil → n/a。正确做法：**同时把 x86_64 与 arm64 两个切片的长度常量 `0x14`(20) 改为 `0x0d`(13)**，覆盖双切片；再 ad-hoc 重签 framework 与外层 app（`SMC.Helper` 保持官方签名）；最后 `defaults write eu.exelban.Stats update-interval -string Never` 关闭内置更新器（ad-hoc 签名无 Team ID，DMG 校验必失败）。脚本见 `scripts/patch-stats-gpu-memory.sh`，实测 `gartUsedBytes` 可读（约 518 MB）、面板出数。**Stats 升级会覆盖补丁，升级后需重跑脚本并再次关闭自动更新**。仓库不随附打过补丁的 framework，见 [patched-kexts.md](patched-kexts.md)。
 
 **补不出来的部分**：ANE 利用率、FPS 无值属 Stats v3.1.4 的编译期裁剪（`#if arch(arm64)`）与平台数据源缺失（ANE 需 Apple Neural Engine + IOReport Energy Model，FPS 需 DCP swap 通道），Intel 平台无法通过 EFI 或二进制补丁补出。

@@ -210,7 +210,7 @@ bash scripts/install-hotkeys.sh
 本机睡眠唤醒功能已打通，默认配置即可（显示器 10 分钟、系统 15 分钟）。
 若睡眠异常，优先检查 ACPI 是否齐全：`SSDT-DEEPIDLE`、`SSDT-PEPFWD`、`SSDT-LIDWAKE`、`SSDT-PLUG-ALT`、`SSDT-TM2117-TPD0-GPIO`，以及 boot-args 中的 `-s0ix*` 系列参数。
 
-> 睡眠**功能**正常不等于省电：macOS 侧 S0ix 不可达，待机 14–17%/h 仍未解决（P0）。日常插电可睡眠，拔电不用就关机；不要引入 `cstates`、最小 kext 集合、`hibernatemode 25` 等实验配置，见 [排障 #14](troubleshooting.md#14-睡眠耗电异常p0)。
+> 睡眠**功能**正常不等于省电：macOS 侧真 S0ix 不可达（封装 C2–C10 全 0%、SLP_S0 恒 0），2026-12-26 已定案改用 S4 兜底——装完后执行 `sudo pmset -a hibernatemode 25 standby 1`，合盖 / 菜单睡眠 / 电源键短按 / 空闲自动睡眠四条路径均走 S4，95 min 实测约 0.16%/h；唤醒按电源键、输密码、十几秒恢复。不要引入 `cstates`、`s0ixfn`、`-btleadvoff` 等实验参数，见 [睡眠专题](sleep.md) 与 [排障 #14](troubleshooting.md#14-睡眠耗电异常p0)。
 
 ## 7. 验收清单
 

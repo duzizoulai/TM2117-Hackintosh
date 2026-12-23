@@ -4,7 +4,7 @@
 
 > **English** — A working OpenCore 1.0.8 EFI and adaptation notes for macOS Tahoe 26 on the Xiaomi Book Pro 14 2022 (TM2117: i5-1240P, Iris Xe `8086:46A6`, Samsung SDC416A OLED, AX211, KIOXIA KBG50ZNV512G). SMBIOS identifiers are intentionally blanked — generate your own before booting. Not affiliated with Xiaomi or Apple.
 
-> 状态更新：**2026-12-26**（WhateverXe 0.9.0-s0ix + GPU 利用率上报，合并版核显驱动；12-25 全盘重装 macOS Tahoe 26.7.4 后按内置 ESP 引导全量验收通过；登录界面绿条已修复；VoodooHDA 静音修复；F6~F11 热键与 SSDT 注入；睡眠耗电已定案——电池 S4 兜底约 0.04%/h，真 S0ix 无现成解）
+> 状态更新：**2026-12-26**（WhateverXe 0.9.0-s0ix + GPU 利用率上报，合并版核显驱动；12-25 全盘重装 macOS Tahoe 26.7.4 后按内置 ESP 引导全量验收通过；登录界面绿条已修复；VoodooHDA 静音修复；F6~F11 热键与 SSDT 注入；睡眠耗电已定案——AC/电池统一 S4 兜底，95 min 实测 −0.26%（约 0.16%/h），真 S0ix 无现成解）
 
 ## 支持状态
 
@@ -14,7 +14,7 @@
 | 内屏 SDC416A（2880×1800 OLED @90Hz） | ✅ | 见 [WhateverXe OLED 补丁](docs/whateverxe-oled.md) |
 | **登录界面默认壁纸** | ✅ 已修复 | HEVC 4:2:0 只读镜像（LoginWP + LaunchDaemon），素材用 `scripts/make-loginwp-assets.sh` 本地生成，说明见 [绿条根因与修复](docs/login-greenbar.md)；临时可用自动登录规避 |
 | 睡眠 / 唤醒 | ✅ 四种唤醒源全通 | S0ixStandby + DeepIdleInputWake + SSDT-DEEPIDLE/PEPFWD/LIDWAKE + Cpuid1Data；`-wex-*`/`-s0ix*` |
-| **睡眠耗电** | ✅ 已兜底（S4） | 电池 `hibernatemode 25, standby 1` 合盖走 S4，约 **0.04%/h**（需按电源键唤醒）；插电 `hibernatemode 3`。真 S0ix 无现成解（封装 C2–C10 全 0%、GT 常驻 C0、SLP_S0 恒 0，缺 PEP `INT33A1`）；历史基线 14–17%/h（约 10–12 W），蓝牙链 −5.0、触摸屏链 −3.1；见 [睡眠专题](docs/sleep.md) |
+| **睡眠耗电** | ✅ 已兜底（S4） | AC 与电池统一 `hibernatemode 25, standby 1`，合盖 / 菜单睡眠 / 电源键短按 / 空闲自动睡眠**四条路径均走 S4**，95 min 实测 −0.26%（约 **0.16%/h**）；唤醒按一下电源键 → 锁屏输密码 → 十几秒恢复（开盖不亮）。真 S0ix 无现成解（封装 C2–C10 全 0%、GT 常驻 C0、SLP_S0 恒 0，缺 PEP `INT33A1`）；历史基线 14–17%/h（约 10–12 W），蓝牙链 −5.0、触摸屏链 −3.1；见 [睡眠专题](docs/sleep.md) |
 | 触控板 GXT7863 | ✅ 手势正常 | GPIO 中断（SSDT-TM2117-TPD0-GPIO + 自编译 VoodooGPIO TigerLakeLP）+ VoodooI2C/VoodooI2CHID 补丁，见 [说明](docs/touchpad-i2c-polling.md)、[补丁总表](docs/patched-kexts.md) |
 | 触摸屏 GXTP7936 | ✅ 支持手势 | VoodooI2CHID 轮询模式（`force-polling`）；12-22 多轮热重启未再复现旧的锁死，观察中 |
 | 键盘 | ✅ | VoodooPS2Controller 2.3.7（Custom ADB Map 承载热键扫描码） |
@@ -97,7 +97,7 @@ docs/                   硬件清单、状态、安装、全盘重装、排障�
 
 ## 已知问题（摘要）
 
-- **睡眠耗电（已定案，S4 兜底）**：电池 `hibernatemode 25, standby 1` 合盖走 S4，约 0.04%/h（9.4 min −4 raw），代价是按电源键唤醒、锁屏输密码、十几秒恢复；插电保持 `hibernatemode 3`。真 S0ix 无现成解：CPU 侧睡眠正常（P 核 C6 99.9%、E 核 C7 86.5%），但封装 C2–C10 全 0%、GT 常驻 C0、DC5/DC6 未进、SLP_S0 恒 0，根因是 macOS 缺 Intel PEP `INT33A1` 与显示电源井释放。历史 14–17%/h（约 10–12 W），蓝牙链 −5.0%/h、触摸屏链 −3.1%/h；Wi-Fi、音频 DSP、S0ixStandby、`cstates=0x1ff`、`s0ixfn=0x198`、`-s0ixd3/-s0ixl12/-s0ixclkpm` 均已排除。Windows 同机对照 0.758 W / 1.05%/h（DRIPS 90.5%）、飞行 0.415 W / 0.578%/h（95.5%）。详见 [睡眠专题](docs/sleep.md) 与 [排障 #14](docs/troubleshooting.md#14-睡眠耗电异常p0)。
+- **睡眠耗电（已定案，S4 兜底）**：AC 与电池统一 `hibernatemode 25, standby 1`，合盖 / 菜单睡眠 / 电源键短按 / 空闲自动睡眠四条路径均走 S4，无黑屏挂死；唤醒按一下电源键 → 锁屏输密码 → 十几秒恢复，开盖不亮。12-23 干净基线 9.4 min −4 raw（**总掉电 0.04%**，折合约 0.27%/h）；10:05–11:41 长时合盖 **95 min 19 s** 无任何 Wake/DarkWake/Deep Idle，9328 → 9304 mAh（−24 mAh / **−0.26%**，含开机后约 2 min 负载与满充附近 gauge 漂移），折合约 **0.16%/h、约 0.12 W**，`kern.boottime` 更新、`sleepimage` 重建、`ShutdownCause 5` 完整。真 S0ix 无现成解：CPU 侧睡眠正常（P 核 C6 99.9%、E 核 C7 86.5%），但封装 C2–C10 全 0%、GT 常驻 C0、DC5/DC6 未进、SLP_S0 恒 0，根因是 macOS 缺 Intel PEP `INT33A1` 与显示电源井释放。历史 14–17%/h（约 10–12 W），蓝牙链 −5.0%/h、触摸屏链 −3.1%/h；Wi-Fi、音频 DSP、S0ixStandby、`cstates=0x1ff`、`s0ixfn=0x198`、`-s0ixd3/-s0ixl12/-s0ixclkpm` 均已排除。Windows 同机对照 0.758 W / 1.05%/h（DRIPS 90.5%）、飞行 0.415 W / 0.578%/h（95.5%）。详见 [睡眠专题](docs/sleep.md)、[T0–T4 数据摘要](docs/sleep-tests-20261226.md) 与 [排障 #14](docs/troubleshooting.md#14-睡眠耗电异常p0)。
 - **冷启动登录界面绿条**：已定位为 HEVC 4:4:4 在本机 Metal/CoreImage 路径下采样错误，提供 LoginWP 4:2:0 镜像方案（[docs/login-greenbar.md](docs/login-greenbar.md)）。
 - **外接显示**：MST 扩展坞不受 WhateverXe 支持；待 SST 直连适配器/显示器对照。
 - **触控板 VoodooInput 竞态**：带 dock 冷启动偶发触控板失灵，拔 dock 重启恢复。

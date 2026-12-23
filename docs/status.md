@@ -21,7 +21,7 @@
 | 键盘 / 键盘背光 | VoodooPS2Controller 2.3.7；背光可调（Fn 键生效，无 OSD） |
 | 快捷键 | `SSDT-TM2117-HOTKEY.aml`（WMI F6/F7/F8/F9 → PS2 扩展码）+ VoodooPS2Keyboard `Custom ADB Map`（e076/e070/e072/e073/e037）+ 统一守护 `com.tm2117.hotkeys`（`keymap.json`）：小爱键 104→Siri、F6 105→显示器设置、F7 79→区域截图、F8 64→任务视图、F9 106→系统设置、F11 80→全屏截图；Fn+F7 为普通 F7(98) 不绑定，F12 无任何事件不可映射（`scripts/install-hotkeys.sh`） |
 | 摄像头 / USB | UVC 原生，FaceTime 可用；USBToolBox + UTBMap 定制端口 |
-| 睡眠 / 唤醒（功能） | S0ixStandby + DeepIdleInputWake + SSDT-DEEPIDLE/PEPFWD/LIDWAKE；Software/Clamshell Sleep→Wake from Deep Idle 正常，四种唤醒源（开盖/电源键/内置键盘/触控板+USB 键鼠）可用；WEX S0ix 就绪属性全 Yes。**功能通 ≠ 省电**：真 S0ix 进不去，已改用电池 S4 兜底（见本表下一行）；另 12-26 T0b 熄屏场景出现 WindowServer 看门狗挂死（`IGAccelDisplayPipe` 停摆，与上游 #252 机制高度同构），建议电池下 `displaysleep=0` 或直接走 S4 |
+| 睡眠 / 唤醒（功能） | S0ixStandby + DeepIdleInputWake + SSDT-DEEPIDLE/PEPFWD/LIDWAKE；Software/Clamshell Sleep→Wake from Deep Idle 正常，四种唤醒源（开盖/电源键/内置键盘/触控板+USB 键鼠）可用；WEX S0ix 就绪属性全 Yes。**功能通 ≠ 省电**：真 S0ix 进不去，已改用 S4 兜底（AC/电池统一，见本表下一行）；另 12-26 T0b 熄屏场景出现 WindowServer 看门狗挂死（`IGAccelDisplayPipe` 停摆，与上游 #252 机制高度同构），建议电池下 `displaysleep=0` 或直接走 S4 |
 | CPU 温度 | SMCProcessor + `lilucpu=16`，可读 TC0D~TC9C |
 | NVMe | NVMeFix 电源管理，TRIM 正常 |
 | 摄像头、亮度键、电池充放电 | 正常（电池读数修补见下方 ⚠️ 项） |
@@ -30,7 +30,7 @@
 
 | 项目 | 缺陷 / 说明 |
 |---|---|
-| **睡眠耗电** | **已落地兜底（2026-12-26）**：电池 `hibernatemode 25, standby 1` 合盖走 S4，约 **0.04%/h**（9.4 min −4 raw），无黑屏挂死；代价是必须按电源键唤醒、锁屏输密码、十几秒恢复。插电保持 `hibernatemode 3`。真 S0ix 无现成解：CPU 侧睡眠正常（P 核 C6 99.9%、E 核 C7 86.5%），但封装 C2–C10 全 0%、GT 常驻 C0、DC5/DC6 未进、SLP_S0 恒 0，根因是 macOS 缺 Intel PEP `INT33A1` 跨电源域协调。历史基线 14–17%/h（约 10–12 W），蓝牙链 −5.0%/h、触摸屏链路 −3.1%/h；已排除 Wi-Fi、音频 DSP、S0ixStandby、`cstates=0x1ff`、`s0ixfn=0x198`、`-s0ixd3/-s0ixl12/-s0ixclkpm`、GT 频率。Windows 同机对照 0.758 W / 1.05%/h（DRIPS 90.5%）、飞行 0.415 W / 0.578%/h（95.5%）。见 [睡眠专题](sleep.md) 与 [排障 #14](troubleshooting.md#14-睡眠耗电异常p0) |
+| **睡眠耗电** | **已落地兜底（2026-12-26）**：AC 与电池统一 `hibernatemode 25, standby 1`，合盖 / 菜单睡眠 / 电源键短按 / 空闲自动睡眠**四条路径均走 S4**，无黑屏挂死；唤醒按一下电源键 → 锁屏输密码 → 十几秒恢复（开盖不亮）。95 min 19 s 长时合盖无任何 Wake/DarkWake/Deep Idle，9328 → 9304 mAh（**−0.26%**，折合约 **0.16%/h、约 0.12 W**）；12-23 干净基线 9.4 min −4 raw 为总掉电 0.04%（折合约 0.27%/h）。真 S0ix 无现成解：CPU 侧睡眠正常（P 核 C6 99.9%、E 核 C7 86.5%），但封装 C2–C10 全 0%、GT 常驻 C0、DC5/DC6 未进、SLP_S0 恒 0，根因是 macOS 缺 Intel PEP `INT33A1` 跨电源域协调。历史基线 14–17%/h（约 10–12 W），蓝牙链 −5.0%/h、触摸屏链路 −3.1%/h；已排除 Wi-Fi、音频 DSP、S0ixStandby、`cstates=0x1ff`、`s0ixfn=0x198`、`-s0ixd3/-s0ixl12/-s0ixclkpm`、GT 频率。Windows 同机对照 0.758 W / 1.05%/h（DRIPS 90.5%）、飞行 0.415 W / 0.578%/h（95.5%）。见 [睡眠专题](sleep.md)、[T0–T4 数据摘要](sleep-tests-20261226.md) 与 [排障 #14](troubleshooting.md#14-睡眠耗电异常p0) |
 | 外接显示（USB-C / HDMI） | DA310 / WD25 两台 MST 扩展坞接 3 个 C 口均无画面；WEX README 明确不支持 MST 输出（Windows 接同一坞 + DELL E2420H 可双屏，坞/线/口/屏正常）。需直连 USB-C→HDMI/DP（SST）适配器或 USB-C 显示器对照 |
 | 触控板 VoodooInput 竞态 | 带 dock 冷启动偶发 VoodooInput 只绑到触摸屏引擎（TPL1），触控板无反应；拔 dock 重启恢复（正常 `ioreg -lw0 \| grep -c '+-o VoodooInput '` = 2）。根因指向 VoodooI2C 2.9.1 `NativeEngine::start()` 时序竞态 |
 | Wi-Fi 6E | 6GHz 无（itlwm 无 6GHz；macOS 6E 仅 Apple Silicon），国内 6GHz 未开放，实际零损失 |
