@@ -31,7 +31,7 @@
 
 排查顺序：① `pmset -g` 看睡眠状态与唤醒原因；② `log show --last 10m --predicate 'eventMessage CONTAINS "Wake"'` 看唤醒源；③ 确认上述 SSDT 均在 `OC/ACPI` 且 config 中已启用；④ `scripts/wex090-s0ix-status.sh` 检查 WEX S0ix 就绪属性。
 
-> 注意：睡眠**功能**正常不代表省电。目前仍有深睡未进、待机 ≈14.5%/h 的 P0 问题，见 [第 14 节](#14-睡眠耗电异常p0)。
+> 注意：睡眠**功能**正常不代表省电。真 S0ix 进不去（SLP_S0 恒 0、封装 C2–C10 全 0%、GT 常驻 C0），2026-12-26 已改用电池 S4 兜底（约 0.04%/h），见 [第 14 节](#14-睡眠耗电异常p0) 与 [睡眠专题](sleep.md)。另：12-26 熄屏场景（T0b）出现 `IGAccelDisplayPipe` 停摆 → WindowServer 看门狗挂死，与上游 #252 同平台同症状类别、机制高度同构（未证实同一 bug），合盖 S4 路径不复现。
 
 ## 3. 触控板无输入 / 光标漂移 / 瞬移
 
@@ -138,9 +138,11 @@ pmset -g assertions
 
 ## 14. 睡眠耗电异常（P0）
 
-**现象**：合盖睡眠约 14.5%/h（约 5.5–6.5W），6 小时左右耗尽电池；睡眠期间机身发热明显。唤醒风暴（LID0 每 3–7 分钟伪唤醒）可通过 `pmset -a lidwake 0` 归零，但耗电不变。
+**现象**：合盖睡眠历史基线 14–17%/h（电池 71.83 Wh，对应约 **10–12 W**；旧文档「5.5–6.5 W」是换算错误），6 小时左右耗尽电池；睡眠期间机身发热明显。唤醒风暴（LID0 每 3–7 分钟伪唤醒）可通过 `pmset -a lidwake 0` 归零，但耗电不变。
 
-> 完整实测表（轮 1–8A）、测量协议、S0ix 诊断路径与待验证假设（8B / 9 / 10）见 [睡眠专题](sleep.md)。
+> 完整实测表（轮 1–9b + T0–T4）、测量口径校准、S0ix 诊断路径与最终结论见 [睡眠专题](sleep.md)。
+
+**2026-12-26 定案**：T0–T4 完成。CPU 侧睡眠健康（P 核 C6 99.9%、E 核 C7 86.5%），但封装 C2–C10 全 0%、GT 常驻 C0、`DC_STATE_EN 0x0`（DC5/DC6 未进）、SLP_S0 恒 0；`cstates=0x1ff` 与 `s0ixfn=0x198` 两个单变量均无效。**已落地兜底**：电池 `hibernatemode 25, standby 1` 合盖走 S4，约 **0.04%/h**（9.4 min −4 raw），代价是按电源键唤醒 + 锁屏输密码 + 十几秒恢复；插电保持 `hibernatemode 3`。真 S0ix 无现成解（缺 PEP `INT33A1`）。
 
 **实测数据**：
 
@@ -157,9 +159,9 @@ pmset -g assertions
 2. **首个显著阻塞项 = 蓝牙链**：禁蓝牙三 kext 降 35%。其中 BTLEAdvFixup 只挂 `IOResources`，实际 hook `/usr/sbin/bluetoothd` 与 `IOUSBHostFamily`（扩展广播 `BTLEAdvAdvSets`/`BTLEAdvExtAdv*` 与 IRK 身份解析），让 Intel AX211 持续广播以支持 Continuity/AirDrop/Handoff —— 代价是 USB 挂载的 BT 控制器无法进低功耗。可用 `-btleadvoff` 关闭广播但保留蓝牙链路（`-btlenoscan` 关扫描，`-btleadvlog` 发布 ioreg 统计）。
 3. **放大器 1**：盖子霍尔传感器抖动 → LID0 3–7min/次伪唤醒（`lidwake=1` 时）；`lidwake=0` 可消除。
 4. **放大器 2**：`standby=0` + `hibernatemode=0` 无深睡兜底。
-5. **待验证（优先级低于 S0ix 主线）**：`-disablegfxfirmware` 关掉 GuC 后，host-RPS 拿不到活动采样，GT 疑为常驻 RP0（上游 [WhateverXe #176](https://github.com/b00t0x/WhateverXe/issues/176) 已有 ADL-U `46A8` / RPL-HX 复现）。它只影响合盖前的活跃/半活跃态功耗，**不能解释睡眠中的掉电**；待 S0ix 主线收口后再作为轮 10 单变量对照（自编译 RC6 计数器 governor）。注：GPU 利用率上报已由现役 `6d4e31d5` 二进制版 WhateverXe 补齐（见[第 19 节](#19-gpu-利用率读不到--恒-0)），属性可读不代表 GT 频率已下探，本项仍待验证。
+5. **假设（已间接排除）**：`-disablegfxfirmware` 关掉 GuC 后 host-RPS 拿不到活动采样，GT 疑为常驻 RP0（上游 [WhateverXe #176](https://github.com/b00t0x/WhateverXe/issues/176)；该帖中「TM2117 / 46A6 / 14.5%/h」数据点为本仓库作者本人提交，与 `docs/sleep.md` 轮 2 同源，不属第三方独立复现）。T0/T1 实测显示 GT 全程 C0，但封装 C 状态与显示电源门控同样为 0，主因在显示/封装电源域而非单纯 host-RPS 频率；上游 RC6 governor 的整机功率收益在噪声内（约 0.1 W）。GPU 利用率上报已由现役 `6d4e31d5` 二进制版 WhateverXe 补齐（见[第 19 节](#19-gpu-利用率读不到--恒-0)）。
 
-**已排除**：AweSun 卸载、`-tgldmic` 恢复、WhateverXe 0.9.0-s0ix 三变量均非主因；触摸屏轮询在深睡中会停（`setPowerState(0)` → `stopInterrupt()`），非直接嫌疑；kext 的 IOLog 不进 unified log，判据只用 raw 容量差 + pmset 计数；本机 unified log 基本为空（轮 3 后 `log show` 0 行），取证靠 ioreg 属性 + pmset 计数 + raw 容量。
+**已排除**：AweSun 卸载、`-tgldmic` 恢复、WhateverXe 0.9.0-s0ix 三变量均非主因；触摸屏轮询在深睡中会停（`setPowerState(0)` → `stopInterrupt()`），非直接嫌疑；kext 的 IOLog 不进 unified log，判据只用 raw 容量差 + pmset 计数；本机 unified log 基本为空（轮 3 后 `log show` 0 行），取证靠 ioreg 属性 + pmset 计数 + raw 容量。2026-12-26 追加排除：`cstates=0x1ff`（T4a）、`s0ixfn=0x198`（T4b）、`-s0ixd3/-s0ixl12/-s0ixclkpm + s0ixd3skip=463e`（轮 9/9b）、S0ixSleep 0.1.8（轮 15）、`GFX0 _PR0/_PR3`（固件本就没有，iGPU 全程 D0）、GT 频率（见上第 5 条）。
 
 **测前统一基线**：
 
@@ -168,7 +170,7 @@ pmset -g assertions
 sudo pmset -a lidwake 0 womp 0 ttyskeepawake 0 proximitywake 0
 ```
 
-**待续单变量排查**：轮 3b 只关 BTLEAdvFixup 广播（`-btleadvoff`，保留蓝牙鼠标/耳机）→ 轮 4 禁 ForbiddenItlwm → 轮 5 触摸屏 TPL1 不枚举 → 轮 6 去 `-tgldmic` → 轮 7 禁 S0ixStandby 对照 → 轮 8 `standby=1 hibernatemode=25` 兜底 → 轮 10 GT 频率对照（自编译 RC6 计数器 governor，见 #176，优先级最低）。每轮只改一个变量、改前备份、U 盘兜底 EFI 不动。
+**单变量排查已完成**：轮 3b（`-btleadvoff`，导致蓝牙控制器持久失效，**切勿使用**）→ 轮 4 禁 ForbiddenItlwm（无改善）→ 轮 5 触摸屏 TPL1 不枚举（−3.1%/h）→ 轮 6 去 `-tgldmic`（无改善）→ 轮 7 禁 S0ixStandby（持平）→ 轮 8A/9/9b（S0ix 解锁组合，无改善）→ T4a/T4b（原生 C 状态上限、PEP DPOF，均无效）→ **S4 兜底已落地**。剩余仅 WhateverXe #299 显示电源井补丁一条低确定性路径（无 `46A6` 实测，且本机叠加 NVMe 链路限制），不建议冒险。
 
 相关脚本：`scripts/wex090-s0ix-status.sh`（S0ix 属性检查）、`scripts/restore-after-sleep-test.sh`（恢复日常 pmset/boot-args）。
 
@@ -225,6 +227,8 @@ sudo pmset -a lidwake 0 womp 0 ttyskeepawake 0 proximitywake 0
 EFI 中的 `VoodooHDA_BL.kext` 已替换为修复版二进制（631,168 B，sha256 `2520fb9185ae2598e5d5ed6931d444ffd2e7cd0e3c8bda9a7f2710de60879e29`）。验证：静音 70% 时 440Hz 幅度 0.0018（静音），取消静音 0.51（有声）。
 
 ## 19. GPU 利用率读不到 / 恒 0
+
+> 与 #176 的关系：现役 `6d4e31d5` 已补齐利用率上报，但 #176 中「关 GuC 后 GT 钉 RP0」仍是**未证实假设**。2026-12-26 T0/T1 实测：GT 确实全程 C0，同时封装 C2–C10 全 0%、`DC_STATE_EN 0x0`、SLP_S0 恒 0，说明主因在显示/封装电源门控，而非单纯的 host-RPS 频率；上游 RC6 governor 的整机收益在噪声内（约 0.1 W）。
 
 **现象**：Stats 的 GPU 面板利用率恒为 0，或 `ioreg` 里根本查不到 `Device Utilization %` 键；其余核显功能（Metal 2、1536 MB 动态显存、亮度、内屏）正常。
 
