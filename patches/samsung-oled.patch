@@ -1,0 +1,188 @@
+diff --git a/WhateverXe/kern_display13_handoff.hpp b/WhateverXe/kern_display13_handoff.hpp
+index 3564624..096c003 100644
+--- a/WhateverXe/kern_display13_handoff.hpp
++++ b/WhateverXe/kern_display13_handoff.hpp
+@@ -96,13 +96,17 @@ template<class Read> bool receiver(Read read,unsigned lanes,bool panel,Receiver
+     }
+     uint8_t panelConfig=0;
+     if(panel && !read(0x10a,&panelConfig,1))return false;
+-    uint32_t rate=config[0]*27000U;
+-    if(!rate && panel) {
++    uint32_t rate=0;
++    if(config[0]==6 || config[0]==10 || config[0]==12 || config[0]==20 || config[0]==30) {
++        rate=config[0]*27000U;
++    } else if(panel) {
++        // eDP 1.4+ panels may report a non-standard LINK_BW_SET (e.g. 0x00 or 0x01)
++        // when LINK_RATE_SET (DPCD 0x115) selects an entry in SUPPORTED_LINK_RATES.
+         uint8_t index=0,entry[2] {};
+         if(!read(0x115,&index,1) || index>7 || !read(0x10+2*index,entry,2))return false;
+         // DPCD table units are 200 kbit/s, or 20 kHz at 10 bits/symbol.
+         rate=(uint32_t(entry[1])<<8|entry[0])*20;
+-    } else if(config[0]!=6 && config[0]!=10 && config[0]!=12 && config[0]!=20 && config[0]!=30)return false;
++    } else return false;
+     if(!rate || rate>810000)return false;
+     sink={rate,lanes,bool(config[1]&0x80),bool(panelConfig&1)};
+     return true;
+diff --git a/WhateverXe/kern_display13_panel.hpp b/WhateverXe/kern_display13_panel.hpp
+index 85310e3..388fff6 100644
+--- a/WhateverXe/kern_display13_panel.hpp
++++ b/WhateverXe/kern_display13_panel.hpp
+@@ -20,7 +20,7 @@ static constexpr uint8_t periodBefore[]={0x8b,0x93,0x60,0x0e,0x00,0x00,0x48,0x8b
+ struct State {
+  XELP::PanelPWM pwm;
+  uint32_t bios[3] {};
+- bool captured {},aux {};
++ bool captured {},aux {},auxProbed {};
+  uint32_t brightness {65535};
+  template<class IO> bool capture(IO &io,const XELP::VBT::Ports::Panel &panel) {
+   if(captured)return aux || pwm.valid();
+diff --git a/WhateverXe/kern_edp_aux_backlight.hpp b/WhateverXe/kern_edp_aux_backlight.hpp
+index cf19007..35c4206 100644
+--- a/WhateverXe/kern_edp_aux_backlight.hpp
++++ b/WhateverXe/kern_edp_aux_backlight.hpp
+@@ -7,10 +7,17 @@
+ #define KERN_EDP_AUX_BACKLIGHT_HPP
+ #include <stdint.h>
+ namespace EDPAuxBacklight {
+-struct Caps {bool set {},enable {},wide {};uint32_t maximum {};};
++struct Caps {bool set {},enable {},wide {},intelHdr {};uint32_t maximum {};};
+ enum class Action {Level,Enable,Disable};
+ template<class IO> bool probe(IO &io,Caps &c) {
+- uint8_t caps[3] {};if(!io.read(0x700,caps,3) || !(caps[1]&1))return false;
++ uint8_t caps[3] {};if(!io.read(0x700,caps,3))return false;
++ if(caps[0]>=4 || !(caps[1]&1)) {
++  uint8_t hdr[4] {};
++  if(io.read(0x340,hdr,4) && (hdr[1]&0x10)) {
++   c.intelHdr=true;c.set=true;c.enable=true;c.wide=true;c.maximum=400;return true;
++  }
++ }
++ if(!(caps[1]&1))return false;
+  c.set=caps[2]&2;c.enable=caps[1]&4;c.wide=caps[2]&4;
+  // AUX enable and AUX level are independent. PWM-only level requires the
+  // caller's physical PWM backend; no automatic success for a missing wire.
+@@ -28,6 +35,27 @@ template<class IO> bool enable(IO &io,bool value) {
+ }
+ template<class IO> bool apply(IO &io,const Caps &c,Action action,uint32_t brightness) {
+  if(brightness>65535)return false;
++ if(c.intelHdr) {
++  uint8_t ctrl=0;if(!io.read(0x344,&ctrl,1))return false;
++  if(action==Action::Disable) {
++   uint8_t off[4] {};
++   if(!io.write(0x354,off,4))return false;
++   if(ctrl&0x10) {
++    uint8_t next=uint8_t(ctrl&~0x10U);
++    if(!io.write(0x344,&next,1))return false;
++   }
++   return true;
++  }
++  uint32_t nits=brightness ? uint32_t((uint64_t(brightness)*c.maximum+32767U)/65535U) : 0U;
++  if(brightness && nits<4U)nits=4U;
++  uint8_t buf[4]={uint8_t(nits&0xFFU),uint8_t((nits>>8)&0xFFU),0,0};
++  if(!io.write(0x354,buf,4))return false;
++  if(!(ctrl&0x10U)) {
++   uint8_t next=uint8_t(ctrl|0x10U);
++   if(!io.write(0x344,&next,1))return false;
++  }
++  return true;
++ }
+  if(action==Action::Disable)return !c.enable || enable(io,false);
+  uint8_t mode=0;if(!io.read(0x721,&mode,1))return false;
+  // Preserve panel-specific frequency and unrelated controls. Replace the
+diff --git a/WhateverXe/kern_xe.cpp b/WhateverXe/kern_xe.cpp
+index 7385f27..e813497 100644
+--- a/WhateverXe/kern_xe.cpp
++++ b/WhateverXe/kern_xe.cpp
+@@ -7663,9 +7663,27 @@ uint32_t XE::wrapDisplay13ReadAUX(void *port,uint32_t address,void *data,uint32_
+  auto &c=display13FBPower;if(!c.lock)return kIOReturnNotReady;
+  IOLockLock(c.lock);const bool ready=display13AUXReady(port,false);IOLockUnlock(c.lock);
+  if(!ready)return kIOReturnNotReady;
+- const auto r=FunctionCast(wrapDisplay13ReadAUX,callbackXE->orgDisplay13ReadAUX)(port,address,data,length);
++ const auto org=FunctionCast(wrapDisplay13ReadAUX,callbackXE->orgDisplay13ReadAUX);
++ const auto r=org(port,address,data,length);
+  IOLockLock(c.lock);const bool complete=display13AUXReady(port,false);IOLockUnlock(c.lock);
+- return r ? r : complete ? 0 : kIOReturnNotReady;
++ if(r)return r;
++ if(!complete)return kIOReturnNotReady;
++ if(data && address<=0x100 && length>0x100-address) {
++  auto &bw=static_cast<uint8_t *>(data)[0x100-address];
++  if(bw==1) {
++   uint8_t edpRev[4] {},index[4] {},entry[4] {};
++   if(!org(port,0x700,edpRev,1) && edpRev[0]>=3 &&
++      !org(port,0x115,index,1) && index[0]<=7 &&
++      !org(port,0x10U+2U*index[0],entry,2)) {
++    const uint32_t rate=(uint32_t(entry[1])<<8|entry[0])*20U;
++    if(rate>=162000U && rate<=810000U && rate%27000U==0) {
++     const uint8_t mapped=static_cast<uint8_t>(rate/27000U);
++     if(mapped==6 || mapped==10 || mapped==12 || mapped==20 || mapped==30)bw=mapped;
++    }
++   }
++  }
++ }
++ return 0;
+ }
+ uint32_t XE::wrapDisplay13WriteAUX(void *port,uint32_t address,void *data,uint32_t length) {
+  auto &c=display13FBPower;if(!c.lock)return kIOReturnNotReady;
+@@ -14478,6 +14496,18 @@ bool XE::display13PanelAUX(void *controller,uint32_t brightness,unsigned action)
+ uint32_t XE::display13PanelBrightness(void *controller,uint32_t brightness) {
+  if(!display13PanelCapture(controller))return kIOReturnNotReady;
+  auto &c=display13FBPower;
++ if(!c.panel.aux && !c.panel.auxProbed && c.panelLock && callbackXE->tglPortByDDI) {
++  c.panel.auxProbed=true;
++  IOLockLock(c.panelLock);
++  const bool auxOk=display13PanelAUX(controller,brightness,1);
++  if(auxOk) {
++   c.panel.aux=true;
++   *reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(controller)+0xE58)=brightness;
++   IOLockUnlock(c.panelLock);
++   return 0;
++  }
++  IOLockUnlock(c.panelLock);
++ }
+  if(c.panel.aux) {
+   IOLockLock(c.panelLock);const bool ok=display13PanelAUX(controller,brightness,0);
+   if(ok)*reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(controller)+0xE58)=brightness;
+@@ -14524,6 +14554,16 @@ uint32_t XE::wrapDisplay13PanelPower(void *controller,uint32_t state) {
+  auto s=callbackXE;auto &c=display13FBPower;
+  if(!s->adlnOutputWiring.panel)return FunctionCast(wrapDisplay13PanelPower,s->orgDisplay13PanelPower)(controller,state);
+  if(!c.panelLock || !c.lock || !display13PanelCapture(controller))return kIOReturnNotReady;
++ // Samsung eDP 1.4 OLED panels left powered ON by GOP require a clean
++ // PPS off->on cycle (as done on Doze->Wake) before the first full modeset.
++ static bool bootPanelResetDone=false;
++ if(state!=2) {
++  bootPanelResetDone=true;
++ } else if(!bootPanelResetDone) {
++  IOLockLock(c.lock);Display13FBPanelIO check{c.map};const auto pps=check.read(0xC7200);IOLockUnlock(c.lock);
++  bootPanelResetDone=true;
++  if(pps!=UINT32_MAX && (pps&0x80000000U))wrapDisplay13PanelPower(controller,0);
++ }
+  IOLockLock(c.panelLock);
+  // Disable AUX brightness while the panel still answers AUX, before PPS off.
+  // Repeated off after a successful power-down needs no sink transaction.
+diff --git a/tests/display13_boot_handoff.py b/tests/display13_boot_handoff.py
+index 3432f3a..e5ade64 100644
+--- a/tests/display13_boot_handoff.py
++++ b/tests/display13_boot_handoff.py
+@@ -642,6 +642,23 @@ int main(int argc,char **argv){
+   assert(!locked);
+  }
+  assert(!producerReplay); // The dedicated producer case must execute and exit above.
++ {
++  // eDP 1.4 panel reporting LINK_BW_SET=0x01 with LINK_RATE_SET=0x02 -> 0x6978 (540000 kHz).
++  auto auxEdp14=[](uint32_t reg,void *data,uint32_t n) -> bool {
++   auto *out=static_cast<uint8_t *>(data);
++   if(reg==0 && n==1) { out[0]=0x14; return true; }
++   if(reg==0x60 && n==1) { out[0]=0x00; return true; }
++   if(reg==0x10a && n==1) { out[0]=0x00; return true; }
++   if(reg==0x100 && n==3) { out[0]=0x01; out[1]=0x84; out[2]=0x00; return true; }
++   if(reg==0x202 && n==3) { out[0]=0x77; out[1]=0x77; out[2]=0x01; return true; }
++   if(reg==0x115 && n==1) { out[0]=0x02; return true; }
++   if(reg==0x14 && n==2) { out[0]=0x78; out[1]=0x69; return true; }
++   return false;
++  };
++  Display13Handoff::Receiver edp14Sink {};
++  assert(Display13Handoff::receiver(auxEdp14,4,true,edp14Sink));
++  assert(edp14Sink.symbolKHz==540000 && edp14Sink.lanes==4 && edp14Sink.enhanced);
++ }
+  if(donor)puts("PASS native eDP modeset error unwind through port and Combo clocks, peer preserved, retry succeeds");
+  puts("PASS link-loss inputs, non-DSC and unknown sinks, native DSC ownership, fastset and stopped DSC retry; same-address tiling and AUX leases");
+ }

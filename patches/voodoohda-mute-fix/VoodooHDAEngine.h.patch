@@ -1,0 +1,11 @@
+--- a/tranc/VoodooHDAEngine.h
++++ b/tranc/VoodooHDAEngine.h
+@@ -47,6 +47,8 @@
+ 	bool mEnableVolumeChangeFix;
+     // VertexBZ: flag for mute fix
+ 	bool mEnableMuteFix;
++	// TM2117: track mute state so a volume restore/change while muted never unmutes hardware
++	bool mMuted;
+ 	
+ 	void messageHandler(UInt32 type, const char *format, ...) __attribute__ ((format (printf, 3, 4)));
+ 

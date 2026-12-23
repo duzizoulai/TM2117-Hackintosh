@@ -1,0 +1,12 @@
+* text=auto eol=lf
+*.sh text eol=lf
+*.md text eol=lf
+*.patch text eol=lf
+*.plist text eol=lf
+*.dsl text eol=lf
+*.efi binary
+*.aml binary
+*.pkg binary
+*.kext binary
+*.kext/** binary
+**/_CodeSignature/** binary

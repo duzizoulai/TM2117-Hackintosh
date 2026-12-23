@@ -1,0 +1,80 @@
+--- a/tranc/VoodooHDAEngine.cpp
++++ b/tranc/VoodooHDAEngine.cpp
+@@ -68,6 +68,12 @@
+ 		goto done;
+ 
+ 	mChannel = channel;
++
++	// TM2117: initialize cached volume/mute state (IOKit zeroes memory, be explicit)
++	oldOutVolumeLeft = 0;
++	oldOutVolumeRight = 0;
++	oldInputGain = 0;
++	mMuted = false;
+ 
+ 	result = true;
+ done:
+@@ -1075,7 +1081,9 @@
+ 				if(volumeControl->getChannelID() == 1) {
+ 					oldOutVolumeLeft = newValue;
+ 					if (mEnableVolumeChangeFix) {
+-						mDevice->audioCtlOssMixerSet(pcmDevice, SOUND_MIXER_PCM, newValue, newValue);
++						// TM2117: keep PCM muted when the mute control is on (volume restore must not unmute)
++						UInt32 v = (mMuted && ossDev == SOUND_MIXER_VOLUME) ? 0 : (UInt32)newValue;
++						mDevice->audioCtlOssMixerSet(pcmDevice, SOUND_MIXER_PCM, v, v);
+ 					} else {
+ 						mDevice->audioCtlOssMixerSet(pcmDevice, SOUND_MIXER_VOLUME, newValue, pcmDevice->right[0]);
+ 					}
+@@ -1085,7 +1093,9 @@
+ 				else if(volumeControl->getChannelID() == 2) {
+ 					oldOutVolumeRight = newValue;
+ 					if (mEnableVolumeChangeFix) {
+-						mDevice->audioCtlOssMixerSet(pcmDevice, SOUND_MIXER_PCM, newValue, newValue);
++						// TM2117: keep PCM muted when the mute control is on (volume restore must not unmute)
++						UInt32 v = (mMuted && ossDev == SOUND_MIXER_VOLUME) ? 0 : (UInt32)newValue;
++						mDevice->audioCtlOssMixerSet(pcmDevice, SOUND_MIXER_PCM, v, v);
+ 					} else {
+ 						mDevice->audioCtlOssMixerSet(pcmDevice, SOUND_MIXER_VOLUME, pcmDevice->left[0], newValue);
+ 					}
+@@ -1100,9 +1110,14 @@
+ 				break;
+ 		}
+ 		// cue8chalk: this seems to be needed when pin configs aren't set properly
+-		if (mEnableVolumeChangeFix) {
++		// TM2117: only output engine may iterate all OSS mixers; the input engine's
++		// loop would rewrite the shared codec's output DAC amp (nid16) using the
++		// input device's mixer values and silently unmute/alter speaker volume.
++		if (mEnableVolumeChangeFix && ossDev == SOUND_MIXER_VOLUME) {
+ 			for (int n = 0; n < SOUND_MIXER_NRDEVICES; n++){
+-				mDevice->audioCtlOssMixerSet(pcmDevice, n, newValue, newValue);
++				// TM2117: while muted keep PCM at 0 so volume updates never unmute the DAC
++				UInt32 v = (mMuted && ossDev == SOUND_MIXER_VOLUME && n == SOUND_MIXER_PCM) ? 0 : (UInt32)newValue;
++				mDevice->audioCtlOssMixerSet(pcmDevice, n, v, v);
+ 			}
+ 		}
+     
+@@ -1135,9 +1150,12 @@
+     
+ 	PcmDevice *pcmDevice = mChannel->pcmDevice;
+     
++	// TM2117: remember mute state so volume changes/restores can't unmute while muted
++	mMuted = (newValue != 0);
++    
+ 	if (newValue) {
+-        // VertexBZ: Mute fix
+-        if(mEnableMuteFix){
++        // VertexBZ: Mute fix (TM2117: PCM path only for the output engine)
++        if(mEnableMuteFix && ossDev == SOUND_MIXER_VOLUME){
+           mDevice->audioCtlOssMixerSet(pcmDevice, SOUND_MIXER_PCM, 0, 0);
+         } else {
+           mDevice->audioCtlOssMixerSet(pcmDevice, ossDev, 0, 0);
+@@ -1147,8 +1165,8 @@
+ 			oldOutVolumeLeft = oldOutVolumeRight = oldInputGain = 100;
+ 		}
+ 
+-        // VertexBZ: Mute fix
+-        if(mEnableMuteFix){
++        // VertexBZ: Mute fix (TM2117: PCM path only for the output engine)
++        if(mEnableMuteFix && ossDev == SOUND_MIXER_VOLUME){
+             mDevice->audioCtlOssMixerSet(pcmDevice, SOUND_MIXER_PCM,
+                                          (ossDev == SOUND_MIXER_VOLUME) ? oldOutVolumeLeft : oldInputGain,
+                                          (ossDev == SOUND_MIXER_VOLUME) ? oldOutVolumeRight: oldInputGain);

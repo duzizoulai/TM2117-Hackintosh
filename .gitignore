@@ -1,0 +1,24 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# Windows
+Thumbs.db
+desktop.ini
+
+# 编辑器 / 临时文件
+.vscode/
+.idea/
+*.swp
+*.log
+*.bak
+
+# 本机构建产物
+*.dmg
+*.img
+*.zip
+!patches/*.patch
